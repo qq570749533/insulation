@@ -71,8 +71,8 @@ static BOOL ins_isBatteryWarningItem(id item) {
     if (!item) return NO;
     NSString *identifier = ins_stringOf(ins_msg0(item, "clientIdentifier"));
     if (!identifier) identifier = ins_stringOf(ins_msg0(item, "bundleIdentifier"));
-    if ([identifier isEqualToString:S("com.apple.mobilerepair")] ||
-        [identifier isEqualToString:S("com.apple.SoftwareUpdateServices")]) return YES;
+    // 只认维修提示来源；软件更新条目不是电池警告，不能连带隐藏。
+    if ([identifier isEqualToString:S("com.apple.mobilerepair")]) return YES;
 
     NSString *label = ins_stringOf(ins_msg0(item, "name"));
     if (!label.length) label = ins_stringOf(ins_msg0(item, "label"));
@@ -109,7 +109,9 @@ static BOOL ins_specifierIsGroup(id spec) {
         if (cellType == 0) return YES; // PSGroupCell
     }
     id cell = ins_msg1(spec, "propertyForKey:", S("cell"));
-    if ([cell respondsToSelector:@selector(integerValue)] && [cell integerValue] == 0) return YES;
+    if ([cell isKindOfClass:[NSString class]])
+        return [cell isEqualToString:S("PSGroupCell")];
+    if ([cell isKindOfClass:[NSNumber class]] && [cell integerValue] == 0) return YES;
     return NO;
 }
 

@@ -103,7 +103,9 @@ static id INSDimCBProperty(NSString *key) {
     if (!INSDimCBEnsure()) return nil;
     id value = nil;
     @try {
-        value = ((id (*)(id, SEL, id))objc_msgSend)(gINSDimClient, sel_registerName("copyPropertyForKey:"), key);
+        // copy 语义返回 +1，必须 bridge_transfer 接管，否则每拍泄漏一份。
+        value = (__bridge_transfer id)((CFTypeRef (*)(id, SEL, id))objc_msgSend)(
+            gINSDimClient, sel_registerName("copyPropertyForKey:"), key);
     } @catch (__unused NSException *e) { value = nil; }
     return value;
 }

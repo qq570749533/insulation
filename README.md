@@ -13,9 +13,14 @@ Hello120Hz 的全套 120Hz 能力，完整移植进 `com.be-huge.insulation` 原
 
 | 文件 | 适用 | 架构 |
 | --- | --- | --- |
-| `out/com.be-huge.insulation_1.3.1_iphoneos-arm64e.deb` | roothide（隐根） | arm64 + arm64e 通用 |
+| `out/com.be-huge.insulation_1.3.2_iphoneos-arm64e.deb` | roothide（隐根） | arm64 + arm64e 通用 |
 
-只构建隐根方案；版本 1.3.1 高于原包 0.1.38.1，可直接覆盖升级。
+只构建隐根方案；版本 1.3.2 高于原包 0.1.38.1，可直接覆盖升级。
+
+1.3.2 复核修复：守护不再重放旧的 backboardd 重启请求（安装中途注销/
+dpkg 中断）、prerm 现场探测隐根且先停守护再还原、录屏停止钩子子类
+查找与会话统计重置、hook 安装返回值校验、偏好/jbroot 解析失败重试、
+守护状态文件限频写、温控 tick 串行化。
 
 ## 新增了什么
 

@@ -44,8 +44,11 @@ static inline BOOL INSJailbreakRootLooksValid(NSString *root) {
 
 static inline NSString *INSJailbreakRoot(void) {
     static NSString *cached = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    // 只缓存成功结果：首次解析失败（沙盒扫不到/路径不含 .jbroot-）时
+    // dispatch_once 会把 nil 缓存终身，本进程偏好读写全部静默失效。
+    if (cached) return cached;
+    @synchronized ([NSFileManager class]) {
+        if (cached) return cached;
         Dl_info info;
         if (dladdr((const void *)&cached, &info) && info.dli_fname != NULL) {
             NSString *path = [NSString stringWithUTF8String:info.dli_fname];
@@ -53,7 +56,7 @@ static inline NSString *INSJailbreakRoot(void) {
             for (NSUInteger i = 0; i < parts.count; i++) {
                 if ([parts[i] hasPrefix:@".jbroot-"]) {
                     cached = [[parts subarrayWithRange:NSMakeRange(0, i + 1)] componentsJoinedByString:@"/"];
-                    return;
+                    return cached;
                 }
             }
         }
@@ -66,15 +69,15 @@ static inline NSString *INSJailbreakRoot(void) {
             [roots addObject:[@"/var/containers/Bundle/Application" stringByAppendingPathComponent:candidate]];
         }
         for (NSString *root in roots) {
-            if (INSJailbreakRootLooksValid(root)) { cached = root; return; }
+            if (INSJailbreakRootLooksValid(root)) { cached = root; return cached; }
         }
         // rootless：/var/jb 解析后以 .jbroot- 结尾（新版 roothide 把 /var/jb 指到真实根，
         // 那就是 /，解析失败）；纯 rootless 解析成 /var/jb/var/jb 之类也算不可用。
         NSString *resolved = [[@"/var/jb" stringByResolvingSymlinksInPath] stringByStandardizingPath];
-        if ([resolved hasSuffix:@".jbroot"] || resolved.length <= 1) return;
+        if ([resolved hasSuffix:@".jbroot"] || resolved.length <= 1) return cached;
         if ([resolved hasSuffix:@"/var/jb"]) resolved = @"/var/jb";
         if (INSJailbreakRootLooksValid(resolved)) cached = resolved;
-    });
+    }
     return cached;
 }
 

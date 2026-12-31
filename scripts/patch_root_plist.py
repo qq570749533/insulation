@@ -11,9 +11,9 @@ import plistlib
 import sys
 
 MINE = "com.be-huge.insulation-extras"
-# 面板里任何一项变动都广播这个名字，注入侧的 INSPanelBridge 收到后把值落盘
-# 并转成运行时通知（SpringBoard / 守护进程读的是 plist 文件）。
-PANEL_NOTIFICATION = "com.be-huge.insulation-extras/panelChanged"
+# 面板里任何一项变动都广播运行时通知名：桥接正常时它拦截写入落盘后
+# 也会发同名通知（重复无害）；桥接未注入时消费侧至少能收到通知重读。
+PANEL_NOTIFICATION = "com.be-huge.insulation-extras/settingsChanged"
 MARK = "insulation-extras"
 
 

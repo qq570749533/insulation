@@ -262,10 +262,11 @@ static inline BOOL INSHookInstanceMethod(Class cls, SEL selector, IMP replacemen
     } else {
         const char *types = method_getTypeEncoding(own);
         previous = class_getMethodImplementation(cls, selector);
-        class_addMethod(cls, selector, replacement, types);
+        if (!class_addMethod(cls, selector, replacement, types)) return NO;
     }
+    if (!previous || previous == replacement) return NO;
     if (original) *original = previous;
-    return previous != NULL;
+    return YES;
 }
 
 static inline BOOL INSHookClassMethod(Class cls, SEL selector, IMP replacement, IMP *original) {
@@ -288,8 +289,9 @@ static inline BOOL INSHookClassMethod(Class cls, SEL selector, IMP replacement, 
     } else {
         const char *types = method_getTypeEncoding(own);
         previous = class_getMethodImplementation(meta, selector);
-        class_addMethod(meta, selector, replacement, types);
+        if (!class_addMethod(meta, selector, replacement, types)) return NO;
     }
+    if (!previous || previous == replacement) return NO;
     if (original) *original = previous;
-    return previous != NULL;
+    return YES;
 }

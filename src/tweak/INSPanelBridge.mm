@@ -171,6 +171,8 @@ static void INSReplacementWrite(id self, SEL _cmd, id value, id specifier) {
         NSString *domain = INSSpecifierProperty(specifier, @"defaults");
         if ([domain isEqualToString:kINSLegacyDomain]) {
             INSMirrorSetPref(domain, INSSpecifierProperty(specifier, @"key"), value);
+            // 原版域也要发通知，否则温控模式/暗屏靠 1-2 秒轮询才生效。
+            INSPostSettingsChanged();
         }
         return;
     }

@@ -7,13 +7,34 @@ remove|deconfigure)
 (
     jb="@JBROOT@"
     [ -n "$jb" ] || jb="@JPATH@"
+    # 发行包 @JBROOT@/@JPATH@ 均为空，必须像 postinst 一样现场找隐根，
+    # 否则下面拼出的 /usr/bin/insulation-power 在真实根不存在，还原被跳过。
+    if [ ! -d "$jb/Library/MobileSubstrate/DynamicLibraries" ]; then
+        jb=""
+        here=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P 2>/dev/null || true)
+        cand=$(printf %s "$here" | sed -n "s|^\(.*[/]\.jbroot-[^/]*\).*|\1|p")
+        if [ -n "$cand" ] && [ -d "$cand/Library/MobileSubstrate/DynamicLibraries" ]; then
+            jb="$cand"
+        else
+            for candidate in /var/containers/Bundle/Application/.jbroot-*; do
+                if [ -d "$candidate/Library/MobileSubstrate/DynamicLibraries" ]; then
+                    jb="$candidate"
+                    break
+                fi
+            done
+        fi
+        if [ -z "$jb" ] && [ -d /var/jb/Library/MobileSubstrate/DynamicLibraries ] && [ ! -L /var/jb ]; then
+            jb=/var/jb
+        fi
+    fi
+    # 温控模式守护：先停掉再还原，免得旧实例每 2 秒把预算写回；
+    # 随后重启 thermalmonitord 让系统重新下发预算。
+    launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+    launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
     # 卸载还原：1.3.0 省电满频覆盖文件精确还原、CLPC 配置档交还系统，不留残留。
     if [ -x "$jb/usr/bin/insulation-power" ]; then
         "$jb/usr/bin/insulation-power" lpm-restore >/dev/null 2>&1 || true
     fi
-    # 温控模式守护：停掉；随后重启 thermalmonitord 让系统重新下发预算。
-    launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
-    launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
     killall -9 thermalmonitord 2>/dev/null || true
     # 高压快充守护已移除（HVC 档位键固件只读），旧版本残留的实例一并停掉。
     launchctl bootout system/com.be-huge.insulation-extras.hvc >/dev/null 2>&1 || true

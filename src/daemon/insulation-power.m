@@ -157,6 +157,21 @@ static NSString *INSStatusFilePath(void) {
 }
 
 static void INSWriteStatus(NSDictionary *status) {
+    // 每 2 秒无条件原子写文件纯属浪费：内容（除 updatedAt/电池温度）没变
+    // 且距上次写不到 30 秒就跳过，面板看到的新鲜度仍在 30 秒内。
+    static NSDictionary *lastWritten = nil;
+    static NSTimeInterval lastWriteAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (lastWritten && now - lastWriteAt < 30) {
+        BOOL same = YES;
+        for (NSString *key in @[S("mode"), S("action"), S("yielding"),
+                                S("budgetQ24"), S("budgetFound")]) {
+            if (![status[key] isEqual:lastWritten[key]]) { same = NO; break; }
+        }
+        if (same) return;
+    }
+    lastWritten = [status copy];
+    lastWriteAt = now;
     NSString *path = INSStatusFilePath();
     [status writeToFile:path atomically:YES];
     chmod(path.fileSystemRepresentation, 0644);
@@ -329,7 +344,10 @@ int main(int argc, char **argv) {
             }
         }
         INSDiag(@"== thermal 守护启动 uid=%d 模式=%@", (int)getuid(), INSThermalMode() ?: @"off");
-        uint64_t lastRestartRequest = 0;
+        // notify state 跨进程重启保留：启动时先把已有 state 记为已处理，
+        // 否则安装时 postinst bootout/bootstrap 重启守护，会把 120 秒内
+        // 面板发过的旧请求重放一遍，安装中途注销导致 dpkg 被中断。
+        uint64_t lastRestartRequest = (uint64_t)INSNotifyState(kINSRestartBackboarddNotify);
         for (;;) {
             @autoreleasepool { INSApplyThermal(); }
             uint64_t request = (uint64_t)INSNotifyState(kINSRestartBackboarddNotify);
@@ -337,6 +355,12 @@ int main(int argc, char **argv) {
             // 只接受近 120 秒内的新请求，避免守护重启后误读旧 state 又注销一次。
             if (request > 0 && request > lastRestartRequest && now >= request && now - request <= 120) {
                 lastRestartRequest = request;
+                // 先清 state 再执行，守护若在重启中被拉起也不会重放。
+                int clearToken = 0;
+                if (notify_register_check(kINSRestartBackboarddNotify, &clearToken) == NOTIFY_STATUS_OK) {
+                    notify_set_state(clearToken, 0);
+                    notify_cancel(clearToken);
+                }
                 INSRestartBackboardd();
             }
             sleep(2);

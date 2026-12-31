@@ -234,6 +234,13 @@ void NoteSessionStart(const char *where, bool systemRecording) {
     // 不能各加一次，否则活跃数虚高且停止时减不回 0。
     bool first = !sessionActive.exchange(true);
     if (first) {
+        // 帧统计按会话清零，否则第二段录屏的平均 fps/间隔全是两段混算。
+        appendVideo.store(0); appendOther.store(0);
+        appendNotReady.store(0); appendFailed.store(0);
+        duplicateFrames.store(0);
+        firstPTS.store(-1); lastPTS.store(-1);
+        minDelta.store(1e9); maxDelta.store(0);
+        for (auto &bucket : deltaBuckets) bucket.store(0);
         [sessionStartText release];
         sessionStartText = [NowText() retain];
         [sessionStopText release];
@@ -246,6 +253,7 @@ void NoteSessionStart(const char *where, bool systemRecording) {
 void NoteSessionStop(const char *where) {
     // 多个停止钩子可能先后触发，只记第一次，避免重复写诊断与计数错乱。
     bool first = sessionActive.exchange(false);
+    if (!first) return;  // 多个停止钩子只记第一次
     [sessionStopText release];
     sessionStopText = [NowText() retain];
     DiagEvent([NSString stringWithFormat:@"%s active=0 first=%d videoFrames=%llu",
@@ -445,10 +453,15 @@ void MovieWriterSetup(id receiver, SEL selector, id handler) {
 
 IMP StopOriginal(id receiver, SEL selector) {
     @synchronized ([NSMethodSignature class]) {
-        NSString *key = [NSString stringWithFormat:@"%s/%s",
-                         class_getName(object_getClass(receiver)), sel_getName(selector)];
-        NSValue *value = stopOriginals[key];
-        return value ? (IMP)[value pointerValue] : nullptr;
+        // hook 可能装在父类、receiver 是子类实例：沿类链逐级查，
+        // 否则查不到原 IMP，停止方法被吞、录屏无法结束/保存。
+        for (Class cls = object_getClass(receiver); cls; cls = class_getSuperclass(cls)) {
+            NSString *key = [NSString stringWithFormat:@"%s/%s",
+                             class_getName(cls), sel_getName(selector)];
+            NSValue *value = stopOriginals[key];
+            if (value) return (IMP)[value pointerValue];
+        }
+        return nullptr;
     }
 }
 void StopNoArg(id receiver, SEL selector) {

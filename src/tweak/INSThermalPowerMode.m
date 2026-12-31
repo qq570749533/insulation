@@ -171,8 +171,9 @@ static void INSThermalTick(void) {
         // fullPower（防止温控降频）。off 时彻底不写 CLPC，交还系统自行下发。
         BOOL isLow = [normalized containsString:@"low"];
         BOOL isFull = [normalized containsString:@"full"];
-        BOOL modeChanged = (gINSLastPowerMode == NULL) || (mode == nil && gINSLastPowerMode != NULL)
-            || (mode && gINSLastPowerMode && ![mode isEqualToString:S(gINSLastPowerMode)]);
+        // nil 归一为空串再比：否则未设置模式时每 2 秒都判「变了」写诊断。
+        BOOL modeChanged = (gINSLastPowerMode == NULL)
+            || ![(mode ?: @"") isEqualToString:(gINSLastPowerMode ? S(gINSLastPowerMode) : @"\x01")];
         if (modeChanged) {
             if (gINSLastPowerMode) free((void *)gINSLastPowerMode);
             const char *copied = strdup(mode.UTF8String ?: "");
@@ -207,6 +208,18 @@ static void INSThermalTick(void) {
     }
 }
 
+// tick 串行化：通知与定时器共用一条串行队列，gINSLastPowerMode 的
+// free/strdup 不再与自身并发。
+static dispatch_queue_t INSThermalQueue(void) {
+    static dispatch_queue_t queue = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.be-huge.insulation-extras.thermalpower",
+                                      DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
 __attribute__((constructor))
 static void INSInstallThermalPowerMode(void) {
     // AppleCLPC 的属性只有 root 能写（mobile 写回 0xE00002C1），所以本模块只在注入
@@ -221,16 +234,16 @@ static void INSInstallThermalPowerMode(void) {
                 INSCurrentLowPowerTarget());
         // 过滤表是 root:wheel 0644，面板（mobile）写不了：用户点「全局注入」只写偏好目录里
         // 的镜像并发通知，由我们这把镜像搬到过滤表。升级后 dpkg 铺回默认表，这里也顺手再搬一次。
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_async(INSThermalQueue(), ^{
             INSThermalTick();
             int token = 0;
-            notify_register_dispatch(kINSNotifSettings, &token, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+            notify_register_dispatch(kINSNotifSettings, &token, INSThermalQueue(),
                                      ^(int t) {
                                          (void)t;
                                          INSThermalTick();
                                      });
             dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+                INSThermalQueue());
             dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kINSPollSeconds * NSEC_PER_SEC)),
                                       (uint64_t)(kINSPollSeconds * NSEC_PER_SEC), (uint64_t)(0.2 * NSEC_PER_SEC));
             dispatch_source_set_event_handler(timer, ^{

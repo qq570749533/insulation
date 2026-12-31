@@ -125,9 +125,14 @@ static void H120ReloadPreferences(void) {
     id rate = preferences[@"wantsFPS"];
     float fps = [rate respondsToSelector:@selector(floatValue)] ? [rate floatValue] : 120.0f;
     fps = H120NormalizeFPS(fps);
-    bool enabled = [preferences[@"wantsEnable"] boolValue] && !H120CurrentProcessExcluded(preferences);
-    bool debug = [preferences[@"debugLog"] boolValue];
-    bool cfr = [preferences[@"cfrDuplicate"] boolValue];
+    // 类型不校验时 plist 被写坏（数组/字典）会在 constructor 里崩掉所有注入进程。
+    auto prefBool = [&](NSString *key) {
+        id value = preferences[key];
+        return [value isKindOfClass:NSNumber.class] && [value boolValue];
+    };
+    bool enabled = prefBool(@"wantsEnable") && !H120CurrentProcessExcluded(preferences);
+    bool debug = prefBool(@"debugLog");
+    bool cfr = prefBool(@"cfrDuplicate");
     int source = 0;
     if (isReplayd) {
         // replayd 沙盒可能读不到偏好文件：优先用 SpringBoard/设置页发布的
