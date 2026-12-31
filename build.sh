@@ -1,6 +1,6 @@
 #!/bin/sh
-# insulation-extras | 把「扩展功能」并进 insulation 原包，产出 rootless / roothide 两个 deb。
-# 用法： sh build.sh            （默认版本 0.1.53）
+# insulation-extras | 把「扩展功能」并进 insulation 原包，只产出 roothide（隐根）deb。
+# 用法： sh build.sh            （默认版本 1.3.1）
 #        sh build.sh 0.1.40.1   （自定义版本）
 #
 # 产物与原包一致：扩展项并进原面板（改 Root.plist），dylib / 守护都是
@@ -126,22 +126,13 @@ for arch in $ARCHS; do
     $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" -isysroot "$SDK" -miphoneos-version-min=$MIN_IOS -bundle $LDFLAG \
         -o "$OUT/bin-$arch/BattmanInfo" "$obj/INSBattmanInfoController.o" "$obj/INSBattmanCompat.o" "$obj/INSBattmanCardProgressView.o" "$obj/INSBattmanVirtBriCardCell.o" \
         $FWROOT -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework IOKit -framework Preferences -lobjc
-    # --- Hello 120Hz：独立 dylib + 设置 bundle。偏好路径解析分方案
-    #     （rootless 用 libroot，roothide 用 libroothide 的 jbroot），所以
-    #     每个方案各编译一份，偏好域/通知名沿用原版 cn.zqbb.fix120hz。
-    for scheme in rootless roothide; do
+    # --- Hello 120Hz：独立 dylib + 设置 bundle。只出 roothide（隐根）方案，
+    #     偏好路径走 libroothide 的 jbroot，偏好域/通知名沿用原版 cn.zqbb.fix120hz。
+    for scheme in roothide; do
         hobj="$OUT/obj-$arch-$scheme"
         mkdir -p "$hobj" "$OUT/bin-$arch-$scheme"
-        hdef=""
-        hlibs="-L$THEOS_LIB/$scheme -lsubstrate"
-        if [ "$scheme" = roothide ]; then
-            hdef="-DTHEOS_PACKAGE_SCHEME_ROOTHIDE=1"
-            hlibs="$hlibs -lroothide"
-        else
-            # arm64e 已是 clang 23 新 ABI，libroot 用新 ABI 版 libroot.a
-            # 与之匹配（1.2.2 前的 oldabi+allemande 路线见 README）。
-            hlibs="$hlibs $THEOS_LIB/rootless/libroot.a"
-        fi
+        hdef="-DTHEOS_PACKAGE_SCHEME_ROOTHIDE=1"
+        hlibs="-L$THEOS_LIB/$scheme -lsubstrate -lroothide"
         hfw="$FWROOT -F$THEOS_LIB/$scheme"
         hflags="-target $arch-apple-ios$MIN_IOS -isysroot $SDK -miphoneos-version-min=$MIN_IOS -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -Wno-incompatible-pointer-types -fvisibility=hidden -I$SRC/include -I$THEOS_INC -I$SRC/hello120hz/Core -I$SRC/hello120hz/Shared -I$SRC/hello120hz/Preferences $hfw $hdef"
         hrpath="-Wl,-rpath,/var/jb/Library/Frameworks -Wl,-rpath,/var/jb/usr/lib -Wl,-rpath,@loader_path/.jbroot/Library/Frameworks -Wl,-rpath,@loader_path/.jbroot/usr/lib"
@@ -192,12 +183,12 @@ fat_sign() {
     rm -rf "$tmp"
     echo "  fat $(basename "$out")"
 }
-mkdir -p "$OUT/bin/rootless" "$OUT/bin/roothide"
+mkdir -p "$OUT/bin/roothide"
 fat_sign "$OUT/bin/InsulationExtras.dylib" "$OUT/bin-arm64/InsulationExtras.dylib" "$OUT/bin-arm64e/InsulationExtras.dylib"
 fat_sign "$OUT/bin/InsulationBattery.dylib" "$OUT/bin-arm64/InsulationBattery.dylib" "$OUT/bin-arm64e/InsulationBattery.dylib"
 fat_sign "$OUT/bin/insulation-power" "$OUT/bin-arm64/insulation-power" "$OUT/bin-arm64e/insulation-power" "$SRC/daemon/insulation-power.entitlements"
 fat_sign "$OUT/bin/BattmanInfo" "$OUT/bin-arm64/BattmanInfo" "$OUT/bin-arm64e/BattmanInfo"
-for scheme in rootless roothide; do
+for scheme in roothide; do
     fat_sign "$OUT/bin/$scheme/0hello120hz.dylib" "$OUT/bin-arm64-$scheme/0hello120hz.dylib" "$OUT/bin-arm64e-$scheme/0hello120hz.dylib"
     fat_sign "$OUT/bin/$scheme/hello120hz" "$OUT/bin-arm64-$scheme/hello120hz" "$OUT/bin-arm64e-$scheme/hello120hz"
 done
@@ -205,8 +196,8 @@ chmod 0755 "$OUT/bin/insulation-power"
 
 # ------------------------------------------------------------ 出包
 package_scheme() {
-    scheme=$1      # rootless / roothide
-    prefix=$2      # /var/jb 或 空
+    scheme=$1      # roothide（隐根）
+    prefix=$2      # 空（隐根包路径直接落在隐根内）
     architecture=$3
     bindir=$4
 
@@ -287,10 +278,8 @@ package_scheme() {
     mkdir -p "$debian"
     chmod 0755 "$debian"
     chmod g-s "$debian"
-    case "$scheme" in
-        rootless) jbroot=/var/jb ;;
-        roothide) jbroot= ;;
-    esac
+    # 隐根包：@JBROOT@ 留空（安装时才存在的隐根路径不能写死），安装脚本现场找。
+    jbroot=
     # 本机隐含根：打包时若工作目录就在 <...>/.jbroot-<uuid> 里面，把这一段填给安装脚本，
     # 本机直接装 deb 时最可靠；发行包不依赖它（安装脚本会现场扫描），也不写死到源码里。
     # 打包环境里 / 可能被重映射（本机 shell 把 / 当隐根），本机填给安装脚本的路径若以
@@ -339,9 +328,7 @@ EOF
     echo "  ✔ $package"
 }
 
-echo "== rootless"
-package_scheme rootless /var/jb iphoneos-arm64 /var/jb/usr/bin
-echo "== roothide"
+echo "== roothide（隐根）"
 package_scheme roothide "" iphoneos-arm64e /usr/bin
 
 echo

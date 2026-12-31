@@ -13,10 +13,9 @@ Hello120Hz 的全套 120Hz 能力，完整移植进 `com.be-huge.insulation` 原
 
 | 文件 | 适用 | 架构 |
 | --- | --- | --- |
-| `out/com.be-huge.insulation_0.1.53_iphoneos-arm64.deb` | rootless（Dopamine / palera1n 等） | arm64 + arm64e 通用 |
-| `out/com.be-huge.insulation_0.1.53_iphoneos-arm64e.deb` | roothide | arm64 + arm64e 通用 |
+| `out/com.be-huge.insulation_1.3.1_iphoneos-arm64e.deb` | roothide（隐根） | arm64 + arm64e 通用 |
 
-版本 0.1.53 高于原包 0.1.38.1，可直接覆盖升级。
+只构建隐根方案；版本 1.3.1 高于原包 0.1.38.1，可直接覆盖升级。
 
 ## 新增了什么
 
