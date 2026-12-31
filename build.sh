@@ -211,6 +211,17 @@ package_scheme() {
     mkdir -p "$root"
     cp -a "$base$prefix/." "$root/"
 
+    # 越狱插件列表里的入口名与包显示名、面板标题统一为「解除温控」。
+    install -m 0644 "$SRC/data/InsulationPrefs.plist" \
+        "$root/Library/PreferenceLoader/Preferences/InsulationPrefs.plist"
+
+    # 控制中心模块的弹窗标题与低电量图标配色由源码脚本在构建期改写。
+    cc_bin="$root/Library/ControlCenter/Bundles/InsulationCC.bundle/InsulationCC"
+    python3 "$ROOT/scripts/patch_cc_module.py" "$cc_bin"
+    if [ "$(uname)" = Darwin ]; then
+        codesign -f -s - "$cc_bin"
+    fi
+
     bundle="$root/Library/PreferenceBundles/InsulationPrefs.bundle"
     mkdir -p "$root/Library/MobileSubstrate/DynamicLibraries" "$root/usr/bin" \
              "$root/usr/share/insulation-extras" "$root/Library/LaunchDaemons" \
