@@ -21,6 +21,10 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char **environ;
 
 extern kern_return_t INSRegistrySetCFProperty(io_registry_entry_t, CFStringRef, CFTypeRef)
     __asm("_IORegistryEntrySetCFProperty");
@@ -280,11 +284,26 @@ static void INSCleanupLegacy(void) {
     }
 }
 
+static BOOL INSSpawnCommand(const char *path, char *const args[]) {
+    pid_t pid = 0;
+    if (posix_spawn(&pid, path, NULL, NULL, args, environ) != 0) return NO;
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) return NO;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 static void INSRestartBackboardd(void) {
     INSDiag(@"[thermal] 应用请求重启 backboardd（会触发一次注销）");
-    int status = system("launchctl kickstart -k system/com.apple.backboardd >/dev/null 2>&1 "
-                        "|| killall -9 backboardd >/dev/null 2>&1");
-    INSDiag(@"[thermal] backboardd 重启命令返回 %d", status);
+    char *const kickstart[] = {
+        (char *)"/bin/launchctl", (char *)"kickstart", (char *)"-k",
+        (char *)"system/com.apple.backboardd", NULL
+    };
+    char *const killall[] = {
+        (char *)"/usr/bin/killall", (char *)"-9", (char *)"backboardd", NULL
+    };
+    BOOL ok = INSSpawnCommand("/bin/launchctl", kickstart)
+           || INSSpawnCommand("/usr/bin/killall", killall);
+    INSDiag(@"[thermal] backboardd 重启命令%@", ok ? @"成功" : @"失败");
 }
 
 int main(int argc, char **argv) {
