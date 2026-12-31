@@ -365,3 +365,22 @@ SmartBatteryAPI 智能停充。
 2. `AppleSmartBattery` 的 `Temperature` 是 0.01°C 整数（3600 → 36.0°C），
    守护误按 /10 算成 360°C，始终超过 45°C 阈值，导致 `fullPower` 永远处于
    「临界高温让路」。现在按 /100 换算并校验温区（超出 -20～120°C 视为未知）。
+
+## 1.3.1 优化：录屏诊断与停止钩子（基于真机 16:18:44 诊断）
+
+真机诊断显示 replayd 采集入口已按 120fps 生效（`interval 1/120`、`VSyncRate=120`、
+`expectedFPS 60->120`），但诊断仍暴露三处代码问题，本版一并修正：
+1. `active=2`：`movieWriterSetup` 与 `startSession` 属于同一次会话，各加一次导致
+   活跃数虚高、停止时减不回 0。改为单一 `sessionActive` 布尔标志，首次开始时记
+   时间并写诊断，重复入口只记事件不重复计数。
+2. 停止后无汇总：`InstallStopHook` 原先挂钩的 `stopSession` /
+   `finishWritingWithCompletionHandler:` 等方法在 iOS 16.5 真机方法列表中并不存在，
+   所以一个停止钩子都没装上。现按真机方法列表补上 `RPScreenCaptureManagerIOS.stop`、
+   `RPMovieWriter.finishWritingWithHandler:`、
+   `RPMovieWriter.finishWritingAndSaveToCameraRollWithSessionID:handler:`、
+   `FigScreenCaptureController.stopCapture`（保留旧名兼容），并支持双参数透传钩子。
+3. 误导性提示与刷新频率：`setFigVirtualDisplayOption:forKey:` 只有实例方法，
+   原先对着类对象查询产生 `vsyncClass=0(签名不符)`；现只做实例设置。
+   周期诊断由每 600 帧改为每 120 帧（约 1 秒），采集刚启动且帧数为 0 时附说明，
+   避免把「刚开始录」误判为「没有帧」。诊断页对 backboardd 时间明显早于 replayd
+   的情况也给出提示。

@@ -39,7 +39,7 @@ IMP originalWriterInputInit;
 IMP originalAppendSampleBuffer;
 IMP originalStartSession;
 IMP originalMovieWriterSetup;
-std::atomic<int> activeSessions{0};
+std::atomic<bool> sessionActive{false};
 bool isReplayd = false;
 bool isSpringBoard = false;
 std::atomic<uint64_t> duplicateFrames{0};
@@ -97,6 +97,12 @@ bool ObjectType(const char *type) {
 }
 bool BlockType(const char *type) { return ExactType(type, "@?"); }
 bool BooleanType(const char *type) { return ExactType(type, "B") || ExactType(type, "c"); }
+// 停止钩子只做原样转发（全部走整数寄存器），对象/block/整型参数都安全透传。
+bool PassThroughType(const char *type) {
+    return ObjectType(type) || BlockType(type) ||
+           ExactType(type, "i") || ExactType(type, "I") ||
+           ExactType(type, "q") || ExactType(type, "Q");
+}
 bool TimeType(const char *type) {
     return ExactType(type, "{?=qiIq}") || ExactType(type, "{CMTime=qiIq}");
 }
@@ -186,7 +192,7 @@ void WriteDiagnostic(NSString *reason) {
     for (NSString *name in candidates)
         [text appendFormat:@"类 %@ : %@\n", name, NSClassFromString(name) ? @"存在" : @"不存在"];
     [text appendFormat:@"会话: 开始 %@ 停止 %@ 活跃=%d\n",
-        sessionStartText ?: @"-", sessionStopText ?: @"-", activeSessions.load()];
+        sessionStartText ?: @"-", sessionStopText ?: @"-", sessionActive.load() ? 1 : 0];
     [text appendFormat:@"capture factory 调用=%llu %@\n",
         captureCalls.load(), captureDetail ?: @""];
     [text appendFormat:@"writer input 调用=%llu %@\n",
@@ -196,6 +202,8 @@ void WriteDiagnostic(NSString *reason) {
     double span = (first >= 0 && last > first) ? last - first : 0;
     [text appendFormat:@"appendSampleBuffer: 视频帧=%llu 其他=%llu notReady=%llu 返回失败=%llu\n",
         frames, appendOther.load(), appendNotReady.load(), appendFailed.load()];
+    if (frames == 0 && sessionActive.load())
+        [text appendString:@"  (采集刚启动，帧统计在录制中每约 1 秒及停止时刷新)\n"];
     if (frames > 1 && span > 0) {
         [text appendFormat:@"帧时间戳: 首=%.3f 末=%.3f 跨度=%.3fs 平均=%.2f fps 最小间隔=%.4fs 最大间隔=%.4fs\n",
             first, last, span, (frames - 1) / span,
@@ -222,24 +230,30 @@ void WriteDiagnostic(NSString *reason) {
 }
 
 void NoteSessionStart(const char *where, bool systemRecording) {
-    int active = activeSessions.fetch_add(1) + 1;
-    [sessionStartText release];
-    sessionStartText = [NowText() retain];
-    DiagEvent([NSString stringWithFormat:@"%s systemRecording=%d active=%d feature=%d source=%d",
-               where, systemRecording, active, H120FeatureEnabled(), H120PreferenceSource()]);
-    WriteDiagnostic(@"会话开始");
+    // movieWriterSetup 与 startSession 是同一次录屏会话的两个阶段，
+    // 不能各加一次，否则活跃数虚高且停止时减不回 0。
+    bool first = !sessionActive.exchange(true);
+    if (first) {
+        [sessionStartText release];
+        sessionStartText = [NowText() retain];
+        [sessionStopText release];
+        sessionStopText = nil;
+    }
+    DiagEvent([NSString stringWithFormat:@"%s systemRecording=%d active=1 first=%d feature=%d source=%d",
+               where, systemRecording, first, H120FeatureEnabled(), H120PreferenceSource()]);
+    if (first) WriteDiagnostic(@"会话开始");
 }
 void NoteSessionStop(const char *where) {
-    int active = activeSessions.load();
-    if (active > 0) active = activeSessions.fetch_sub(1) - 1;
+    // 多个停止钩子可能先后触发，只记第一次，避免重复写诊断与计数错乱。
+    bool first = sessionActive.exchange(false);
     [sessionStopText release];
     sessionStopText = [NowText() retain];
-    DiagEvent([NSString stringWithFormat:@"%s active=%d videoFrames=%llu",
-               where, active, appendVideo.load()]);
+    DiagEvent([NSString stringWithFormat:@"%s active=0 first=%d videoFrames=%llu",
+               where, first, appendVideo.load()]);
     WriteDiagnostic(@"会话停止");
 }
 
-bool SetVSyncRate(id target, bool classMethod, NSString **detail) {
+bool SetVSyncRate(id target, NSString **detail) {
     auto exportedKey = reinterpret_cast<CFStringRef *>(
         dlsym(RTLD_DEFAULT, "kFigVirtualDisplaySinkOption_VSyncRate"));
     if (!exportedKey || !*exportedKey) {
@@ -247,15 +261,17 @@ bool SetVSyncRate(id target, bool classMethod, NSString **detail) {
         return false;
     }
     SEL optionSelector = sel_registerName("setFigVirtualDisplayOption:forKey:");
-    Class cls = classMethod ? (Class)target : object_getClass(target);
-    NSMethodSignature *signature = Signature(cls, optionSelector, classMethod);
+    // 真机诊断确认 setFigVirtualDisplayOption:forKey: 只有实例方法，
+    // 不再对着类对象查实例方法产生误导性的「签名不符」。
+    Class cls = object_getClass(target);
+    NSMethodSignature *signature = Signature(cls, optionSelector, false);
     if (!HasArguments(signature, 4) ||
         !ExactType(signature.methodReturnType, "v") ||
         !ObjectType([signature getArgumentTypeAtIndex:2]) ||
         !ObjectType([signature getArgumentTypeAtIndex:3])) {
         if (detail) *detail = [NSString stringWithFormat:
             @"setFigVirtualDisplayOption 签名不符 enc=%@ key=%@",
-            EncodingOf(cls, optionSelector, classMethod), (id)*exportedKey];
+            EncodingOf(cls, optionSelector, false), (id)*exportedKey];
         return false;
     }
     using SetOption = void (*)(id, SEL, id, id);
@@ -271,21 +287,18 @@ id CaptureFactory(id receiver, SEL selector, CGSize size, CMTime interval) {
     H120ReloadPreferencesNow();
     bool active = RecordingGateActive();
     double before = interval.timescale ? (double)interval.value / interval.timescale : 0;
-    NSString *classDetail = nil, *instanceDetail = nil;
-    bool classSet = false, instanceSet = false;
-    if (active) {
-        interval = CMTimeMake(1, TargetFPS());
-        classSet = SetVSyncRate(receiver, true, &classDetail);
-    }
+    NSString *instanceDetail = nil;
+    bool instanceSet = false;
+    if (active) interval = CMTimeMake(1, TargetFPS());
     using Factory = id (*)(id, SEL, CGSize, CMTime);
     id controller = reinterpret_cast<Factory>(originalCaptureFactory)(receiver, selector, size, interval);
-    if (active && controller) instanceSet = SetVSyncRate(controller, false, &instanceDetail);
+    if (active && controller) instanceSet = SetVSyncRate(controller, &instanceDetail);
     [captureDetail release];
     captureDetail = [[NSString stringWithFormat:
-        @"size=%.0fx%.0f interval %.4fs->%@ gate=%d vsyncClass=%d(%@) vsyncInstance=%d(%@) controller=%@",
+        @"size=%.0fx%.0f interval %.4fs->%@ gate=%d vsyncInstance=%d(%@) controller=%@",
         size.width, size.height, before,
         active ? [NSString stringWithFormat:@"1/%d", TargetFPS()] : @"(未改)",
-        active, classSet, classDetail ?: @"-", instanceSet, instanceDetail ?: @"-",
+        active, instanceSet, instanceDetail ?: @"-",
         controller ? NSStringFromClass(object_getClass(controller)) : @"(nil)"] retain];
     DiagEvent([NSString stringWithFormat:@"capture factory %@", captureDetail]);
     WriteDiagnostic(@"capture factory");
@@ -376,7 +389,7 @@ bool AppendSampleBuffer(id receiver, SEL selector, CMSampleBufferRef sampleBuffe
         if ([receiver respondsToSelector:@selector(isReadyForMoreMediaData)] &&
             ![receiver isReadyForMoreMediaData])
             appendNotReady.fetch_add(1);
-        if (count % 600 == 0) WriteDiagnostic(@"录制中(周期)");
+        if (count % 120 == 0) WriteDiagnostic(@"录制中(周期)");
     } else {
         appendOther.fetch_add(1);
     }
@@ -448,6 +461,11 @@ void StopOneArg(id receiver, SEL selector, id arg) {
     IMP original = StopOriginal(receiver, selector);
     if (original) reinterpret_cast<void (*)(id, SEL, id)>(original)(receiver, selector, arg);
 }
+void StopTwoArg(id receiver, SEL selector, id first, id second) {
+    NoteSessionStop(sel_getName(selector));
+    IMP original = StopOriginal(receiver, selector);
+    if (original) reinterpret_cast<void (*)(id, SEL, id, id)>(original)(receiver, selector, first, second);
+}
 
 bool InstallStopHook(Class cls, const char *name) {
     if (!cls) return false;
@@ -457,10 +475,12 @@ bool InstallStopHook(Class cls, const char *name) {
     IMP replacement = nullptr;
     if (HasArguments(signature, 2)) {
         replacement = (IMP)StopNoArg;
-    } else if (HasArguments(signature, 3) &&
-               (ObjectType([signature getArgumentTypeAtIndex:2]) ||
-                BlockType([signature getArgumentTypeAtIndex:2]))) {
+    } else if (HasArguments(signature, 3) && PassThroughType([signature getArgumentTypeAtIndex:2])) {
         replacement = (IMP)StopOneArg;
+    } else if (HasArguments(signature, 4) &&
+               PassThroughType([signature getArgumentTypeAtIndex:2]) &&
+               PassThroughType([signature getArgumentTypeAtIndex:3])) {
+        replacement = (IMP)StopTwoArg;
     } else {
         return false;
     }
@@ -581,12 +601,20 @@ uint32_t TryInstallHooks(void) {
                 }
             }
         }
+        // 真机 iOS 16.5 方法列表确认实际存在的停止入口：
+        // RPScreenCaptureManagerIOS.stop、RPMovieWriter.finishWritingWithHandler:、
+        // RPMovieWriter.finishWritingAndSaveToCameraRollWithSessionID:handler:、
+        // FigScreenCaptureController.stopCapture。旧名保留兼容其它系统版本。
+        InstallStopHook(manager, "stop");
         InstallStopHook(manager, "stopSession");
         InstallStopHook(manager, "stopSessionWithCompletionHandler:");
         InstallStopHook(manager, "stopRecording");
+        InstallStopHook(movieWriter, "finishWritingWithHandler:");
+        InstallStopHook(movieWriter, "finishWritingAndSaveToCameraRollWithSessionID:handler:");
         InstallStopHook(movieWriter, "finishWritingWithCompletionHandler:");
         InstallStopHook(movieWriter, "cancelWriting");
         InstallStopHook(movieWriter, "stopWriting");
+        InstallStopHook(NSClassFromString(@"FigScreenCaptureController"), "stopCapture");
 
         if (installedHooks != before)
             DiagEvent([NSString stringWithFormat:@"hooks mask 0x%x -> 0x%x", before, installedHooks]);

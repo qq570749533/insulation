@@ -381,10 +381,14 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
     NSString *text = H120ReadLatestDiagnostic(&path);
     NSMutableString *markers = [NSMutableString stringWithString:@"注入标记 (notify state):\n"];
     BOOL backboardMissing = NO;
+    uint32_t replaydStamp = 0, backboardStamp = 0;
     for (NSString *proc in @[@"SpringBoard", @"backboardd", @"replayd", @"Preferences"]) {
         uint64_t marker = H120ReadInjectionMarker(proc);
         if ((marker >> 48) == 0x4833ULL) {
-            NSDate *when = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)(marker & 0xffffffffULL)];
+            uint32_t stamp = (uint32_t)(marker & 0xffffffffULL);
+            if ([proc isEqualToString:@"replayd"]) replaydStamp = stamp;
+            if ([proc isEqualToString:@"backboardd"]) backboardStamp = stamp;
+            NSDate *when = [NSDate dateWithTimeIntervalSince1970:(NSTimeInterval)stamp];
             unsigned long long mask = (marker >> 40) & 0xff;
             NSTimeInterval age = -[when timeIntervalSinceNow];
             [markers appendFormat:@"  %@: 已注入 hook掩码=0x%llx%@ 时间=%@ (%.0f 秒前)\n", proc,
@@ -398,6 +402,10 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
         [markers appendString:@"  注: backboardd 是开机常驻进程，安装/升级后不会自动重启，\n"
                             @"      仍加载旧 dylib 时就没有标记；装完后点「重启显示服务」，\n"
                             @"      或重启设备/重新越狱后生效。\n"];
+    } else if (replaydStamp > 0 && backboardStamp > 0 &&
+               (int64_t)replaydStamp - (int64_t)backboardStamp > 600) {
+        [markers appendString:@"  注: backboardd 标记明显早于 replayd，说明仍加载旧 dylib；\n"
+                            @"      如需全局帧率覆盖，请点「重启显示服务（backboardd）」或重启设备/重新越狱。\n"];
     }
     [markers appendString:@"\n"];
     if (text.length) {
