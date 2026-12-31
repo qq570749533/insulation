@@ -380,6 +380,7 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
     NSString *path = nil;
     NSString *text = H120ReadLatestDiagnostic(&path);
     NSMutableString *markers = [NSMutableString stringWithString:@"注入标记 (notify state):\n"];
+    BOOL backboardMissing = NO;
     for (NSString *proc in @[@"SpringBoard", @"backboardd", @"replayd", @"Preferences"]) {
         uint64_t marker = H120ReadInjectionMarker(proc);
         if ((marker >> 48) == 0x4833ULL) {
@@ -389,12 +390,22 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
             [markers appendFormat:@"  %@: 已注入 hook掩码=0x%llx%@ 时间=%@ (%.0f 秒前)\n", proc,
                 mask, mask == 0xEE ? @" (仅 constructor 阶段，hook 未装完)" : @"", when, age];
         } else {
-            [markers appendFormat:@"  %@: 无标记 (未注入或旧版本)\n", proc];
+            if ([proc isEqualToString:@"backboardd"]) backboardMissing = YES;
+            [markers appendFormat:@"  %@: 无标记 (未注入、旧版本或常驻进程未重启)\n", proc];
         }
+    }
+    if (backboardMissing) {
+        [markers appendString:@"  注: backboardd 是开机常驻进程，升级插件后不会自动重启，\n"
+                            @"      仍加载旧 dylib 时就没有标记；重启设备/重新越狱后生效。\n"];
     }
     [markers appendString:@"\n"];
     if (text.length) {
-        textView.text = [NSString stringWithFormat:@"%@%@\n\n%@", markers, path ?: @"", text];
+        NSString *prefix = markers;
+        if (![text containsString:@"进程: replayd"]) {
+            prefix = [markers stringByAppendingString:
+                @"（当前只有 SpringBoard 的诊断，不含录屏帧统计；录一段屏后再看 replayd 版本。）\n\n"];
+        }
+        textView.text = [NSString stringWithFormat:@"%@%@\n\n%@", prefix, path ?: @"", text];
     } else {
         uint64_t state = H120ReadDiagnosticState();
         if ((state >> 48) == 0x4832ULL) {
@@ -407,7 +418,7 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
                 (unsigned long long)((state >> 32) & 0xff),
                 (unsigned long long)((state >> 24) & 0xff),
                 (unsigned long long)(state & 0xffffffULL),
-                [H120DiagnosticPaths() componentsJoinedByString:@"\n"]];
+                [H120DiagnosticPathsForProcess(@"replayd") componentsJoinedByString:@"\n"]];
         } else {
             textView.text = [markers stringByAppendingString:H120Text(
                 @"No diagnostic yet. Turn on the diagnostic switch, record the scrolling screen for a few seconds, then come back here. If this stays empty, 0hello120hz.dylib may not be injected into replayd.",

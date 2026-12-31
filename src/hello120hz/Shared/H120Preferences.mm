@@ -196,9 +196,21 @@ uint64_t H120ReadInjectionMarker(NSString *process) {
     return notify_get_state(token, &value) == NOTIFY_STATUS_OK ? value : 0;
 }
 
-NSArray<NSString *> *H120DiagnosticPaths(void) {
+static NSString *H120DiagnosticBaseName(NSString *process) {
+    // 进程名只保留字母数字并转小写，防止奇怪进程名拼出越界路径。
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < process.length; i++) {
+        unichar c = [process characterAtIndex:i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            [safe appendFormat:@"%c", (char)c];
+    }
+    if (!safe.length) return @"cn.zqbb.fix120hz.recording-diagnostic.txt";
+    return [NSString stringWithFormat:@"cn.zqbb.fix120hz.recording-diagnostic-%@.txt",
+            safe.lowercaseString];
+}
+
+static NSArray<NSString *> *H120DiagnosticPathsForBaseName(NSString *name) {
     NSMutableArray *paths = [NSMutableArray array];
-    NSString *name = @"cn.zqbb.fix120hz.recording-diagnostic.txt";
     NSString *jb = H120JailbreakPath([@"/var/mobile/Library/Preferences/" stringByAppendingString:name]);
     if (jb) [paths addObject:jb];
     NSString *real = [@"/var/mobile/Library/Preferences/" stringByAppendingString:name];
@@ -210,6 +222,14 @@ NSArray<NSString *> *H120DiagnosticPaths(void) {
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:name];
     if (tmp && ![paths containsObject:tmp]) [paths addObject:tmp];
     return paths;
+}
+
+NSArray<NSString *> *H120DiagnosticPathsForProcess(NSString *process) {
+    return H120DiagnosticPathsForBaseName(H120DiagnosticBaseName(process));
+}
+
+NSArray<NSString *> *H120DiagnosticPaths(void) {
+    return H120DiagnosticPathsForProcess(NSProcessInfo.processInfo.processName);
 }
 
 NSArray<NSString *> *H120WriteDiagnosticText(NSString *text) {
@@ -242,11 +262,11 @@ NSArray<NSString *> *H120WriteDiagnosticText(NSString *text) {
     return results;
 }
 
-NSString *H120ReadLatestDiagnostic(NSString **pathOut) {
+static NSString *H120ReadNewestDiagnosticAtPaths(NSArray<NSString *> *paths, NSString **pathOut) {
     NSString *best = nil;
     NSDate *bestDate = nil;
     NSString *bestPath = nil;
-    for (NSString *path in H120DiagnosticPaths()) {
+    for (NSString *path in paths) {
         NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
         NSDate *date = attrs[NSFileModificationDate];
         if (!date) continue;
@@ -257,4 +277,21 @@ NSString *H120ReadLatestDiagnostic(NSString **pathOut) {
     }
     if (pathOut) *pathOut = bestPath;
     return best;
+}
+
+NSString *H120ReadDiagnosticForProcess(NSString *process, NSString **pathOut) {
+    return H120ReadNewestDiagnosticAtPaths(H120DiagnosticPathsForProcess(process), pathOut);
+}
+
+NSString *H120ReadLatestDiagnostic(NSString **pathOut) {
+    // replayd 的统计是验证 120fps 是否真生效的唯一依据，优先返回它。
+    NSString *text = nil;
+    NSString *path = nil;
+    text = H120ReadDiagnosticForProcess(@"replayd", &path);
+    if (text.length) { if (pathOut) *pathOut = path; return text; }
+    text = H120ReadDiagnosticForProcess(@"SpringBoard", &path);
+    if (text.length) { if (pathOut) *pathOut = path; return text; }
+    // 兼容升级前旧版写的无后缀文件（内容里带进程名，页面自行展示）。
+    return H120ReadNewestDiagnosticAtPaths(
+        H120DiagnosticPathsForBaseName(@"cn.zqbb.fix120hz.recording-diagnostic.txt"), pathOut);
 }

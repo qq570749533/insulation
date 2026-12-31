@@ -30,8 +30,13 @@ FOUNDATION_EXPORT BOOL H120RestartReplayd(void);
 FOUNDATION_EXPORT NSString * const H120RestartReplaydNotification;
 FOUNDATION_EXPORT void H120PublishDiagnosticState(uint64_t value);
 FOUNDATION_EXPORT uint64_t H120ReadDiagnosticState(void);
-// 录屏诊断文本：replayd 写、设置页读。候选路径多个，写全部能写的，读最新的。
+// 录屏诊断文本：replayd 写、设置页读。候选路径多个，写全部能写的。
+// 文件名按进程区分（...-replayd.txt / ...-springboard.txt）：两边共用
+// 一个文件名时，SpringBoard 的定时重写会覆盖 replayd 的帧统计。
+FOUNDATION_EXPORT NSArray<NSString *> *H120DiagnosticPathsForProcess(NSString *process);
 FOUNDATION_EXPORT NSArray<NSString *> *H120DiagnosticPaths(void);
 FOUNDATION_EXPORT NSArray<NSString *> *H120WriteDiagnosticText(NSString *text);
+FOUNDATION_EXPORT NSString * _Nullable H120ReadDiagnosticForProcess(NSString *process,
+    NSString * _Nullable * _Nullable pathOut);
 FOUNDATION_EXPORT NSString * _Nullable H120ReadLatestDiagnostic(NSString * _Nullable * _Nullable pathOut);
 NS_ASSUME_NONNULL_END

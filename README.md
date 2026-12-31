@@ -332,3 +332,22 @@ wroteThisRound / updatedAt）；面板「温控状态 → 查看温控状态」�
 `thermalUnlockPowerWall` / `lpmFullCPU`、CLPC 配置档交还系统；`prerm` 调
 `lpm-restore` 做卸载还原。本次移植按用户要求未包含 1.3.1 deb 中仍存在的
 SmartBatteryAPI 智能停充。
+
+## 1.3.1 修复：录屏诊断按进程分文件 + backboardd 重启
+
+真机诊断发现两个问题：
+1. 设置页读到的 `cn.zqbb.fix120hz.recording-diagnostic.txt` 是 SpringBoard
+   写的（`replayd=0`、视频帧=0），SpringBoard 的定时重试晚于 replayd，
+   把它写的帧统计覆盖了。现改为按进程分文件：replayd 写
+   `...-replayd.txt`、SpringBoard 写 `...-springboard.txt`；诊断页优先
+   显示 replayd 的版本（这是判断 120fps 的唯一依据），只有 SpringBoard
+   版本时会明确提示。旧版无后缀文件仅在两者都不存在时兜底读取。
+2. `backboardd` 无注入标记：它是开机常驻进程，安装/升级/注销 SpringBoard
+   都不会重启它，旧进程一直持有开机时加载的 dylib（无标记、无 CA 帧时长
+   hook），全局帧率覆盖静默失效。`postinst` 现在安装后 `launchctl kickstart
+   -k system/com.apple.backboardd`（失败退回 `killall -9 backboardd`），
+   代价是一次 respring；诊断页对无标记的 backboardd 给出提示。
+
+验证：覆盖安装后重启设备/重新越狱（或直接依赖 postinst 的 backboardd
+重启）→ 打开「录屏诊断日志」→ 录一段持续滚动画面 → 「查看录屏诊断」
+确认 `进程: replayd`、`平均=xx fps` 与 `已复造` 计数。
