@@ -300,8 +300,10 @@ static NSString *INSThermalStatusPath(void) {
 }
 
 static NSString *INSThermalModeLabel(NSString *mode) {
-    if ([mode isEqualToString:S("fullPower")]) return @"防止温控降频";
-    if ([mode isEqualToString:S("lowPower")]) return @"模拟低电频率";
+    // 状态文件旧版写过 lowercase（"fullpower"），这里大小写不敏感匹配。
+    NSString *lower = mode.lowercaseString ?: @"";
+    if ([lower isEqualToString:@"fullpower"]) return @"防止温控降频";
+    if ([lower isEqualToString:@"lowpower"]) return @"模拟低电频率";
     return @"苹果原生温控";
 }
 
@@ -330,7 +332,9 @@ static void INSActionThermalStatus(id self, SEL _cmd, id specifier) {
         [text appendFormat:@"CPU 模式: %@\n", INSThermalModeLabel(mode)];
         [text appendFormat:@"温控状态: %@\n", INSThermalActionLabel(action)];
         [text appendFormat:@"温控压力: %@\n", pressure ?: @"未知"];
-        [text appendFormat:@"电池温度: %@°C\n", celsius ?: @"未知"];
+        [text appendFormat:@"电池温度: %@\n",
+            [celsius respondsToSelector:@selector(doubleValue)] && [celsius doubleValue] > 0
+                ? [NSString stringWithFormat:@"%.1f°C", [celsius doubleValue]] : @"未知"];
         [text appendFormat:@"CLPC 预算: %lld\n",
             [budget respondsToSelector:@selector(longLongValue)] ? [budget longLongValue] : 0LL];
         if ([yielding respondsToSelector:@selector(boolValue)] && [yielding boolValue]) {

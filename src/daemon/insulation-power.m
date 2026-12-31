@@ -122,8 +122,13 @@ static double INSBatteryCelsius(void) {
     if (CFGetTypeID(value) == CFNumberGetTypeID())
         ok = CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &raw);
     CFRelease(value);
-    // AppleSmartBattery 的 Temperature 是 10 倍摄氏度整数。
-    return ok ? raw / 10.0 : -1.0;
+    if (!ok || raw <= 0) return -1.0;
+    // AppleSmartBattery 的 Temperature 是 0.01°C 整数（真机 3600 → 36.0°C）。
+    // 旧版按 /10 算成 360°C，触发电池过烫让路，fullPower 永远不生效。
+    double celsius = raw / 100.0;
+    // 超出合理电池温区的读数当作未知，避免再被错误单位/异常值锁死在让路状态。
+    if (celsius < -20.0 || celsius > 120.0) return -1.0;
+    return celsius;
 }
 
 static int64_t INSNotifyState(const char *name) {
@@ -157,6 +162,9 @@ static void INSApplyThermal(void) {
         NSString *normalized = mode.lowercaseString ?: @"off";
         BOOL isLow = [normalized containsString:@"low"];
         BOOL isFull = [normalized containsString:@"full"];
+        // 状态文件统一写规范驼峰值，面板直接按它显示；否则 lowercase 后的
+        // "fullpower" 与面板比较的 "fullPower" 不匹配，会误显示成原生温控。
+        NSString *canonicalMode = isLow ? @"lowPower" : (isFull ? @"fullPower" : @"off");
         NSInteger thermalState = [NSProcessInfo processInfo].thermalState;
         double battery = INSBatteryCelsius();
         int64_t pressure = INSNotifyState("com.apple.system.thermalpressurelevel");
@@ -208,7 +216,7 @@ static void INSApplyThermal(void) {
         }
 
         NSDictionary *status = @{
-            S("mode"): normalized,
+            S("mode"): canonicalMode,
             S("action"): action,
             S("yielding"): @(yielding),
             S("thermalState"): @(thermalState),
