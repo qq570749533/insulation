@@ -100,14 +100,6 @@ for arch in $ARCHS; do
         $FWROOT -framework Foundation -framework UIKit -framework Preferences -lobjc \
         -install_name /Library/MobileSubstrate/DynamicLibraries/InsulationBattery.dylib
 
-    # --- 智能停充守护
-    echo "  build[$arch] insulation-charge"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
-        -c "$SRC/daemon/insulation-charge.m" -o "$obj/charge.o"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" -isysroot "$SDK" -miphoneos-version-min=$MIN_IOS \
-        $LDFLAG -o "$OUT/bin-$arch/insulation-charge" "$obj/charge.o" \
-        $FWROOT -framework Foundation -framework IOKit -lobjc
-
     # --- 功耗墙解除守护：独立 root 守护写 AppleCLPC（注入 thermalmonitord 的定时器
     #     在本机不触发，实测压低后无人补回，所以改由这个常驻进程执行）。
     echo "  build[$arch] insulation-power"
@@ -203,14 +195,13 @@ fat_sign() {
 mkdir -p "$OUT/bin/rootless" "$OUT/bin/roothide"
 fat_sign "$OUT/bin/InsulationExtras.dylib" "$OUT/bin-arm64/InsulationExtras.dylib" "$OUT/bin-arm64e/InsulationExtras.dylib"
 fat_sign "$OUT/bin/InsulationBattery.dylib" "$OUT/bin-arm64/InsulationBattery.dylib" "$OUT/bin-arm64e/InsulationBattery.dylib"
-fat_sign "$OUT/bin/insulation-charge" "$OUT/bin-arm64/insulation-charge" "$OUT/bin-arm64e/insulation-charge" "$SRC/daemon/insulation-charge.entitlements"
 fat_sign "$OUT/bin/insulation-power" "$OUT/bin-arm64/insulation-power" "$OUT/bin-arm64e/insulation-power" "$SRC/daemon/insulation-power.entitlements"
 fat_sign "$OUT/bin/BattmanInfo" "$OUT/bin-arm64/BattmanInfo" "$OUT/bin-arm64e/BattmanInfo"
 for scheme in rootless roothide; do
     fat_sign "$OUT/bin/$scheme/0hello120hz.dylib" "$OUT/bin-arm64-$scheme/0hello120hz.dylib" "$OUT/bin-arm64e-$scheme/0hello120hz.dylib"
     fat_sign "$OUT/bin/$scheme/hello120hz" "$OUT/bin-arm64-$scheme/hello120hz" "$OUT/bin-arm64e-$scheme/hello120hz"
 done
-chmod 0755 "$OUT/bin/insulation-charge" "$OUT/bin/insulation-power"
+chmod 0755 "$OUT/bin/insulation-power"
 
 # ------------------------------------------------------------ 出包
 package_scheme() {
@@ -285,15 +276,10 @@ package_scheme() {
     install -m 0644 "$SRC/battmanprefs/Info.plist" "$root/Library/PreferenceBundles/BattmanInfo.bundle/Info.plist"
     install -m 0644 "$SRC/battmanprefs/Resources/Root.plist" "$root/Library/PreferenceBundles/BattmanInfo.bundle/Root.plist"
 
-    install -m 0755 "$OUT/bin/insulation-charge" "$root/usr/bin/insulation-charge"
     install -m 0755 "$OUT/bin/insulation-power" "$root/usr/bin/insulation-power"
     install -m 0644 "$ROOT/layout/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist" \
         "$root/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist"
     sed "s|@BINDIR@|$bindir|g" "$root/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist" > "$root/Library/LaunchDaemons/.power.tmp" && mv "$root/Library/LaunchDaemons/.power.tmp" "$root/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist"
-    sed "s|@BINDIR@|$bindir|g" \
-        "$ROOT/layout/Library/LaunchDaemons/com.be-huge.insulation-extras.charge.plist" \
-        > "$root/Library/LaunchDaemons/com.be-huge.insulation-extras.charge.plist"
-    chmod 0644 "$root/Library/LaunchDaemons/com.be-huge.insulation-extras.charge.plist"
 
     # 工作副本目录权限可能是 2770，dpkg-deb 会拒绝；统一规范化目录权限。
     find "$stage" -type d -exec chmod 0755 {} + -exec chmod g-s {} +
@@ -320,7 +306,7 @@ package_scheme() {
     case "$jpath" in
         /rootfs/*) jpath=${jpath#/rootfs} ;;
     esac
-    for script in postinst preinst prerm; do
+    for script in postinst prerm; do
         # @JBROOT@：发行包留空（安装时才存在的隐根路径不能写死），安装脚本自己按
         #   1) 本机（roothide 时 HERE 就是 .jbroot-* 目录）  2) 扫描 .jbroot-*  3) /var/jb（仅真目录）
         # 顺序确定根，绝不把 /var/jb 软链当成根。
@@ -334,8 +320,8 @@ package_scheme() {
 
     cat > "$debian/control" <<EOF
 Package: com.huayuarc.insulation
-Name: insulation
-Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、SmartBatteryAPI 智能停充、性能优先（CLPC 配置档 + 不限频预算），以及 Battman 硬件信息页和 Hello 120Hz 帧率覆盖。
+Name: 解除温控
+Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、性能优先（CLPC 配置档 + 不限频预算），以及 Battman 硬件信息页和 Hello 120Hz 帧率覆盖。
 Maintainer: doimty
 Author: be-huge & doimty
 Section: Tweaks

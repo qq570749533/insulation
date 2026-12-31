@@ -1,7 +1,8 @@
-# insulation-extras
+# 解除温控（insulation-extras）
 
-把 CPUthermal 的三项功能（朝下锁屏 / 隐藏电池维修提示 / SmartBatteryAPI 智能停充）与
+把 CPUthermal 的两项功能（朝下锁屏 / 隐藏电池维修提示）与
 Hello120Hz 的全套 120Hz 能力，完整移植进 `com.be-huge.insulation` 原包里。
+插件显示名与设置面板标题为「解除温控」。
 
 **原包逻辑一个字节都没改**：`insulation.dylib`、`insulation.plist`、`InsulationCC.bundle`、
 `insulationctl` 全部原样保留，新功能全部落在新增的 `InsulationExtras.dylib` + 独立过滤表 +
@@ -31,22 +32,16 @@ Hello120Hz 的全套 120Hz 能力，完整移植进 `com.be-huge.insulation` 原
 与 `BatteryUIController` 的 `getBatteryServiceSuggestion:`。
 只改「显示」，不动真实电池健康数据与充电策略。默认关闭。
 
-### 3. SmartBatteryAPI 智能停充（`src/daemon/insulation-charge.m` + LaunchDaemon）
-独立的 root 守护进程（注入进程是 mobile，写不了 IORegistry，所以必须单独一个）。
-电量 ≥ 阈值 → `PredictiveChargingInhibit=YES` 停充，并按需 `ExternalConnected=NO` 断流；
-掉到「阈值 − 5%」→ 先恢复输入再解停充。每 15 秒巡检，配置变化用 notify 立即唤醒。
-占用状态记在偏好里，卸载/升级会先复原（`prerm` / `preinst`）。
-
-### 4. Hello 120Hz 3.3.3-3 完整移植（`src/tweak/INSH120*`）
+### 3. Hello 120Hz 3.3.3-3 完整移植（`src/tweak/INSH120*`）
 - `INSH120Hooks.mm`：`CAFrameRateRange` 系列函数 + backboardd 帧率抑制 + `replayd` 录制帧率，
   由汇编蹦床 `INSH120Trampolines.S` 透传（arm64e 下带 `xpaci`）。
 - `INSH120Prefs.mm`：沿用 `cn.zqbb.fix120hz` 偏好域与通知名，用户已有配置可直接沿用。
 - `INSH120Recording.mm`：系统录屏 120 帧相关 hook。
 - 低电量模式 / 热状态升高时自动交还系统。
 
-### 5. 面板：扩展项并入原印象面板
-`设置 → Insulation` 现在多了四组：设备朝下锁屏 / 电池状态显示 / 智能停充 / Hello 120Hz
-（含停充电量 70–100 %、优选帧率 60/80/90/100/120、全局注入、调试 HUD、应用排除列表、
+### 4. 面板：扩展项并入原印象面板
+`设置 → 解除温控` 现在多了三组：设备朝下锁屏 / 电池状态显示 / Hello 120Hz
+（含优选帧率 60/80/90/100/120、全局注入、调试 HUD、应用排除列表、
 重置、注销 SpringBoard），底部一组「关于」，只有一行「开源代码」跳转源码，不带说明文字。
 
 两段实现：
@@ -90,9 +85,9 @@ sh build.sh 0.1.41     # 自定义版本
 # 1) 注入是否生效（SpringBoard 与设置各一行）
 #    日志里应有： [insulation-extras] loaded (SpringBoard)
 log stream --predicate 'eventMessage CONTAINS "insulation-extras"'   # 或 Console
-# 2) 设置 → Insulation 下拉到底，看到「设备朝下锁屏 / 电池状态显示 / 智能停充 / Hello 120Hz」四组
-# 3) 智能停充守护
-launchctl print system/com.be-huge.insulation-extras.charge
+# 2) 设置 → 解除温控 下拉到底，看到「设备朝下锁屏 / 电池状态显示 / Hello 120Hz」三组
+# 3) 功耗墙解除守护
+launchctl print system/com.be-huge.insulation-extras.power
 ```
 
 ## 已知取舍

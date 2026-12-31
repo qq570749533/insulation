@@ -7,24 +7,6 @@ remove|deconfigure)
 (
     jb="@JBROOT@"
     [ -n "$jb" ] || jb="@JPATH@"
-    # 绝不把 /var/jb 软链（roothide 下指向 /）当成根。
-    if [ ! -x "$jb/usr/bin/insulation-charge" ]; then
-        jb=""
-        for candidate in /var/containers/Bundle/Application/.jbroot-*; do
-            if [ -x "$candidate/usr/bin/insulation-charge" ]; then
-                jb="$candidate"
-                break
-            fi
-        done
-    fi
-    if [ -z "$jb" ] && [ -x /var/jb/usr/bin/insulation-charge ] && [ ! -L /var/jb ]; then
-        jb=/var/jb
-    fi
-    if [ -x "$jb/usr/bin/insulation-charge" ]; then
-        "$jb/usr/bin/insulation-charge" reset >/dev/null 2>&1 || true
-    fi
-    launchctl bootout system/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
-    launchctl bootout user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
     # 功耗墙守护：停掉，并把功率份额交还系统默认。
     launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
     launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true

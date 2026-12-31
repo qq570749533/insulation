@@ -36,18 +36,6 @@ def switch(label, domain, key, default=False, footer=None, ident=None):
     return item
 
 
-def segment(label, domain, key, values, titles, default, ident=None):
-    # 停充电量按原版那样直排在组里（PSSegmentCell），不再折进二级页面。
-    # 两种键名都写：plist 来源的 PSSegmentCell 各 iOS 版本取的是 values/titles，
-    # 而 validValues/validTitles 是同一份数据的规范写法，缺一个就会出现空行。
-    return {"cell": "PSSegmentCell", "label": label, "defaults": domain, "key": key,
-            "default": default,
-            "values": values, "titles": titles,
-            "validValues": values, "validTitles": titles,
-            "PostNotification": PANEL_NOTIFICATION,
-            "identifier": f"{MARK}.{ident or key}"}
-
-
 def link(label, detail, bundle, ident):
     # 直接链到子页面 bundle 的根控制器（bundle 由本包一起装），
     # 用户点进去看到的就是原版那一套界面，不是我们复刻的。
@@ -75,13 +63,6 @@ ITEMS = [
     switch("隐藏电池维修提示", MINE, "suppressBatteryServiceWarnings", False,
            ident="suppressBatteryServiceWarnings"),
 
-    group("SmartBatteryAPI 智能停充", "电量达到设定值后切断充电，掉回设定值以下再恢复充电。", "smartcharge"),
-    switch("智能停充", MINE, "smartChargeEnabled", False, ident="smartChargeEnabled"),
-    segment("停充电量", MINE, "smartChargeStopLevel",
-            list(range(70, 101, 5)),
-            [f"{level}%" for level in range(70, 101, 5)],
-            80, ident="smartChargeStopLevel"),
-
     group("性能", "开启后把 CLPC 配置档与不限频预算保持在高性能状态；机身临界高温时自动让路。GPU 频率与核心由 iOS 独占，用户态没有可写入口，因此这里不提供 GPU 开关。", "power"),
     switch("性能优先（解除温控降频）", MINE, "thermalUnlockPowerWall", True,
            ident="thermalUnlockPowerWall"),
@@ -108,6 +89,7 @@ def main():
     with open(path, "rb") as handle:
         root = plistlib.load(handle)
 
+    root["title"] = "解除温控"
     items = [item for item in root.get("items", [])
              if not str(item.get("identifier", "")).startswith(MARK)]
     items.extend(ITEMS)

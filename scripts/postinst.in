@@ -1,5 +1,5 @@
 #!/bin/sh
-# insulation-extras | 安装/升级前后：迁移偏好到隐根、更新注入表、拉起智能停充守护。
+# insulation-extras | 安装/升级前后：迁移偏好到隐根、更新注入表。
 # 保留原版行为：装完重启 thermalmonitord，让新过滤表立即生效。
 #
 # 这里做的每一件事都不许失败：dpkg 在 postinst 非零退出时会把包留在
@@ -182,18 +182,6 @@ configure)
     # 旧版残留的独立亮屏守护：只清文件，不再操作 launchd。
     rm -f "$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.display.plist" || true
     rm -f "$jb/usr/bin/insulation-display" || true
-
-    # 智能停充守护（用户域 root 进程）。
-    plist="$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.charge.plist"
-    if [ -f "$plist" ]; then
-        launchctl bootout system/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
-        if launchctl print user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1; then
-            launchctl kickstart -k user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
-        else
-            launchctl bootstrap user/501 "$plist" >/dev/null 2>&1 \
-                || launchctl bootstrap system "$plist" >/dev/null 2>&1 || true
-        fi
-    fi
 
     # 功耗墙解除守护（root，写 AppleCLPC）。停下旧实例再拉起，让新二进制生效。
     power_plist="$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist"
