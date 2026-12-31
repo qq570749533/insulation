@@ -1,0 +1,240 @@
+#!/bin/sh
+# insulation-extras | 安装/升级前后：迁移偏好到隐根、更新注入表、拉起智能停充守护。
+# 保留原版行为：装完重启 thermalmonitord，让新过滤表立即生效。
+#
+# 这里做的每一件事都不许失败：dpkg 在 postinst 非零退出时会把包留在
+# half-configured，Sileo / apt 随后就报「dpkg 被中断」，连触发表都卡住。
+# 所以整段包在子 shell 里一律 `|| true`，末尾无条件 exit 0；
+# 也绝不杀 SpringBoard（杀界面只会白闪屏，不影响本包生效）。
+jb="@JBROOT@"
+[ -n "$jb" ] || jb="@JPATH@"
+
+case "$1" in
+configure)
+(
+    # 根目录探测：目的只有一个 —— 找到「有 Library/MobileSubstrate/DynamicLibraries 的那个根」。
+    # roothide 用 @JBROOT@（build.sh 写入）；发行包里该值为空，安装时才现场找。
+    # 注意 roothide 下 /var/jb 是指向 / 的软链，绝不能当根，否则本脚本会去改真实根；
+    # 而这种布局下「根就是 / 本身」也是合法结果，此时 jb 为空串，绝不能因此提前退出
+    # （0.1.80 及更早版本就栽在这里：探测把 jb 清空后按「空 = 没找到」退出，
+    #  整个 configure 段一次都没执行过）。
+    ins_root_found=""
+    if [ -d "$jb/Library/MobileSubstrate/DynamicLibraries" ]; then
+        ins_root_found=yes
+    fi
+    # 1) 安装器自己的路径就在隐根里最可靠（roothide 下 dpkg 就跑在隐根内）。
+    if [ -z "$ins_root_found" ]; then
+        jb=""
+        here=$(cd "$(dirname "$0")" 2>/dev/null && pwd -P 2>/dev/null || true)
+        cand=$(printf %s "$here" | sed -n "s|^\(.*[/]\.jbroot-[^/]*\).*|\1|p")
+        if [ -n "$cand" ] && [ -d "$cand/Library/MobileSubstrate/DynamicLibraries" ]; then
+            jb="$cand"
+            ins_root_found=yes
+        fi
+    fi
+    # 2) 扫描当前隐根目录（UUID 每次重新越狱都会变）。
+    if [ -z "$ins_root_found" ]; then
+        jb=""
+        for candidate in /var/containers/Bundle/Application/.jbroot-*; do
+            if [ -d "$candidate/Library/MobileSubstrate/DynamicLibraries" ]; then
+                jb="$candidate"
+                ins_root_found=yes
+                break
+            fi
+        done
+    fi
+    # 3) 纯 rootless：/var/jb 是真目录。
+    if [ -z "$ins_root_found" ] && [ -d /var/jb/Library/MobileSubstrate/DynamicLibraries ] && [ ! -L /var/jb ]; then
+        jb=/var/jb
+        ins_root_found=yes
+    fi
+    # 4) roothide 的另一种布局：隐根就是 /（.jbroot-* 是 / 的软链），根为空串即可。
+    if [ -z "$ins_root_found" ] && [ -d /Library/MobileSubstrate/DynamicLibraries ]; then
+        jb=""
+        ins_root_found=yes
+    fi
+    [ -n "$ins_root_found" ] || exit 0
+
+    prefsdir="$jb/var/mobile/Library/Preferences"
+    mkdir -p "$prefsdir" || true
+
+    # 0.1.39 及更早版本有独立的「insulation 扩展」设置页，本版已并入原面板，清掉旧文件。
+    rm -rf "$jb/Library/PreferenceBundles/InsulationExtras.bundle" || true
+    rm -f "$jb/Library/PreferenceLoader/Preferences/InsulationExtras.plist" || true
+
+    # 0.1.76 起扩展自己的配置只放越狱根内的 Preferences（Dopamine 的 var 清理会扫真实根并
+    # 删掉 /var/mobile/Library/Preferences 下的同名文件）。真实根里只保留镜像：
+    #   隐根里没有、真实根有 → 复制过来（保留用户已选设置）；
+    #   两边都有             → 隐根为准，删掉真实根副本。
+    # 真实根只动本插件自己的文件，绝不碰其他软件的偏好。
+    # 注意：隐根里那份**绝不删除**，那是唯一一份；
+    # com.be-huge.insulation-prefs.plist 是镜像，真实根那份被清理时要搬回去，否则原版面板变空白。
+    realprefs=/var/mobile/Library/Preferences
+    # 两边可能是同一个目录（roothide 下隐根就是 /，或者隐根是 / 的软链）：
+    # 那就什么也不用搬，尤其不能把插件自己的日志当「真实根残留」删掉。
+    prefsreal=$(cd "$prefsdir" 2>/dev/null && pwd -P 2>/dev/null || printf %s "$prefsdir")
+    realreal=$(cd "$realprefs" 2>/dev/null && pwd -P 2>/dev/null || printf %s "$realprefs")
+    if [ "$prefsreal" != "$realreal" ]; then
+        for name in com.be-huge.insulation-extras.plist \
+                    com.be-huge.insulation-extras.log \
+                    com.be-huge.insulation-extras.displaytrace \
+                    insulation-display.log \
+                    insulation-probe.lock \
+                    cn.zqbb.fix120hz.plist \
+                    cn.zqbb.fix120hz.plist.lock; do
+            src="$realprefs/$name"
+            dst="$prefsdir/$name"
+            if [ -f "$src" ] && [ ! -f "$dst" ]; then
+                cp -f "$src" "$dst" 2>/dev/null || true
+            fi
+        done
+        for name in com.be-huge.insulation-prefs.plist \
+                    com.be-huge.insulation-extras.plist \
+                    cn.zqbb.fix120hz.plist; do
+            src="$prefsdir/$name"
+            dst="$realprefs/$name"
+            if [ -f "$src" ] && [ ! -f "$dst" ]; then
+                cp -f "$src" "$dst" 2>/dev/null || true
+                chown mobile:mobile "$dst" 2>/dev/null || true
+                chmod 644 "$dst" 2>/dev/null || true
+            fi
+        done
+        # 真实根的日志/标记类文件只是残留，隐根已有或不再使用，删掉不影响偏好。
+        rm -f "$realprefs/com.be-huge.insulation-extras.log" 2>/dev/null || true
+        rm -f "$realprefs/insulation-display.log" 2>/dev/null || true
+        rm -f "$realprefs/insulation-probe.lock" 2>/dev/null || true
+    fi
+
+    # 旧版扩展注入镜像已废弃，清掉残留。
+    rm -f "$prefsdir/com.be-huge.insulation-extras.injection.plist" 2>/dev/null || true
+
+    # 电池模块的自恢复标记放在设置自己的缓存目录里：升级后清掉，
+    # 免得旧版本留下的 skip 一直压住「隐藏电池提示」。
+    for guard in /var/mobile/Containers/Data/Application/*/Library/Caches/com.be-huge.insulation-battery.guard; do
+        if [ -f "$guard" ]; then rm -f "$guard" 2>/dev/null || true; fi
+    done
+
+    # 三张真实过滤表：主插件、电池维修提示与 Hello 120Hz（实体文件，见下）。
+    # roothide 下 DynamicLibraries 是软链到 /usr/lib/TweakInject 的真目录。
+    if [ -d "$jb/usr/lib/TweakInject" ]; then
+        dl="$jb/usr/lib/TweakInject"
+    else
+        dl="$jb/Library/MobileSubstrate/DynamicLibraries"
+    fi
+    main_filter="$dl/InsulationExtras.plist"
+    battery_filter="$dl/InsulationBattery.plist"
+
+    # 1.2.0-1.2.4 合并 bug：dylib 误名 Hello120Hz.dylib，与过滤表
+    # 0hello120hz.plist 基名不配对，从未被注入。1.2.5 改回
+    # 0hello120hz.dylib；这里清掉旧版遗留的误名文件，避免双份残留
+    # （dpkg 升级本会删旧包独有文件，此为兜底；两处目录都清，
+    #  roothide 下二者可能互为软链，重复 rm 无害）。
+    rm -f "$dl/Hello120Hz.dylib" 2>/dev/null || true
+    rm -f "$jb/Library/MobileSubstrate/DynamicLibraries/Hello120Hz.dylib" 2>/dev/null || true
+    rm -f "$jb/usr/lib/TweakInject/Hello120Hz.dylib" 2>/dev/null || true
+
+    # 两张表都不参与全局注入：每次升级恢复包内安全范围，
+    # 否则旧版残留的 com.apple.UIKit 清单会让它们重新进入第三方 App。
+    if [ -f "$jb/usr/share/insulation-extras/DefaultInjection.plist" ]; then
+        cp -f "$jb/usr/share/insulation-extras/DefaultInjection.plist" "$main_filter" 2>/dev/null || true
+    fi
+    if [ -f "$jb/usr/share/insulation-extras/DefaultInsulationBattery.plist" ]; then
+        cp -f "$jb/usr/share/insulation-extras/DefaultInsulationBattery.plist" "$battery_filter" 2>/dev/null || true
+    fi
+    # 过滤表是 root:wheel 0644 的真文件：mobile 可写的过滤表等于「任何 App 都能决定
+    # 往哪些进程注入代码」，所以绝不能 chown 给 mobile。
+    chown root:wheel "$main_filter" "$battery_filter" 2>/dev/null || true
+    chmod 0644 "$main_filter" "$battery_filter" 2>/dev/null || true
+
+    # Hello 120Hz 过滤表：1.2.6 起是实体文件 0hello120hz.plist，不再软链
+    # 到偏好目录（用户要求去掉快捷链接标记）。偏好目录里的
+    # cn.zqbb.fix120hz.injection.plist 保留作备份/迁移源：已有用户注入表
+    # （全局注入/屏蔽配置）时以它为准同步实体表，覆盖安装不丢配置；
+    # 没有则播种默认表（优先旧位置的表，其次包内默认表）到两处。
+    h120_filter="$dl/0hello120hz.plist"
+    h120_injection="$prefsdir/cn.zqbb.fix120hz.injection.plist"
+    if [ ! -e "$h120_injection" ]; then
+        if [ -f "$jb/var/mobile/Hello120hz/0hello120hz.plist" ]; then
+            cp -f "$jb/var/mobile/Hello120hz/0hello120hz.plist" "$h120_injection" 2>/dev/null || true
+        elif [ -f "$jb/usr/share/insulation-extras/DefaultHello120Hz.plist" ]; then
+            cp -f "$jb/usr/share/insulation-extras/DefaultHello120Hz.plist" "$h120_injection" 2>/dev/null || true
+        fi
+    fi
+    # 先删旧软链再拷贝，cp -f 直接写软链会跟随到目标、实体化失败。
+    rm -f "$h120_filter" 2>/dev/null || true
+    if [ -f "$h120_injection" ]; then
+        cp -f "$h120_injection" "$h120_filter" 2>/dev/null || true
+    elif [ -f "$jb/usr/share/insulation-extras/DefaultHello120Hz.plist" ]; then
+        cp -f "$jb/usr/share/insulation-extras/DefaultHello120Hz.plist" "$h120_filter" 2>/dev/null || true
+    fi
+    chown mobile:mobile "$h120_injection" 2>/dev/null || true
+    chmod 0644 "$h120_injection" 2>/dev/null || true
+    # 实体表 chown 给 mobile：设置页切换注入模式要直接写它（目录仍是
+    # root 的，mobile 只能改这一份文件内容，不能增删目录项；与旧软链
+    # 目标 mobile 可写的暴露面一致）。
+    chown mobile:mobile "$h120_filter" 2>/dev/null || true
+    chmod 0644 "$h120_filter" 2>/dev/null || true
+
+    # 偏好文件由 root 写过会变成 root:wheel，面板（mobile）就读不到了。
+    chown mobile:mobile "$prefsdir"/com.be-huge.insulation-*.plist "$prefsdir"/cn.zqbb.fix120hz*.plist 2>/dev/null || true
+    chmod 644 "$prefsdir"/com.be-huge.insulation-*.plist "$prefsdir"/cn.zqbb.fix120hz*.plist 2>/dev/null || true
+
+    # 旧版残留的独立亮屏守护：只清文件，不再操作 launchd。
+    rm -f "$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.display.plist" || true
+    rm -f "$jb/usr/bin/insulation-display" || true
+
+    # 智能停充守护（用户域 root 进程）。
+    plist="$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.charge.plist"
+    if [ -f "$plist" ]; then
+        launchctl bootout system/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
+        if launchctl print user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1; then
+            launchctl kickstart -k user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
+        else
+            launchctl bootstrap user/501 "$plist" >/dev/null 2>&1 \
+                || launchctl bootstrap system "$plist" >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # 功耗墙解除守护（root，写 AppleCLPC）。停下旧实例再拉起，让新二进制生效。
+    power_plist="$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist"
+    if [ -f "$power_plist" ]; then
+        launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+        launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+        launchctl bootstrap system "$power_plist" >/dev/null 2>&1 \
+            || launchctl kickstart -k system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+    fi
+
+    # 原版行为：新过滤表要重新注入 thermalmonitord 才生效（CLPC 功率目标）。
+    killall -9 thermalmonitord 2>/dev/null || true
+
+    # 1.2.9：replayd 是常驻守护，注销 SpringBoard 不重启它。旧进程在
+    # 过滤表配对修复（1.2.5）之前启动时，ElleKit 不会补注入，录屏
+    # hook 永远装不进去（1.2.8 真机诊断：SpringBoard/backboardd/
+    # Preferences 均已注入，唯 replayd 无标记）。安装时重启它，
+    # launchd 拉起的新进程走 spawn 注入路径。录屏中安装会中断当前
+    # 录屏，属可接受代价；kickstart 失败退回 killall（下次录屏拉起）。
+    launchctl kickstart -k system/com.apple.replayd >/dev/null 2>&1 \
+        || killall replayd 2>/dev/null || true
+
+    # 1.0.39 起高压快充功能移除（HVC 档位键在本机固件里是 NotWritable，
+    # 用户态无法强制高压档）。清理旧版留下的 provider dylib、过滤表、
+    # 面板 bundle 与守护进程；绝不 killall powerd（强杀会黑屏约 40 秒）。
+    for stale in \
+        "$jb/Library/MobileSubstrate/DynamicLibraries/InsulationHVCProvider.dylib" \
+        "$jb/Library/MobileSubstrate/DynamicLibraries/InsulationHVCProvider.plist" \
+        "$jb/Library/MobileSubstrate/DynamicLibraries/InsulationHVC.plist" \
+        "$jb/usr/share/insulation-extras/DefaultInsulationHVCProvider.plist"; do
+        rm -f "$stale" 2>/dev/null || true
+    done
+    rm -rf "$jb/Library/PreferenceBundles/InsulationHVC.bundle" 2>/dev/null || true
+
+    # 停掉并删除旧的 hvc 守护（它只会每 30 秒撞一次 NotWritable）。
+    if [ -f "$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.hvc.plist" ]; then
+        launchctl bootout system/com.be-huge.insulation-extras.hvc >/dev/null 2>&1 || true
+        rm -f "$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.hvc.plist" 2>/dev/null || true
+    fi
+    rm -f "$jb/usr/bin/insulation-hvc" 2>/dev/null || true
+) || true
+;;
+esac
+exit 0

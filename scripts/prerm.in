@@ -1,0 +1,42 @@
+#!/bin/sh
+# insulation-extras prerm：停守护并把它改过的电源状态复原。
+# 与 postinst 一样：任何一步失败都吞掉，末尾无条件 exit 0，免得 dpkg 卡在
+# half-configured / half-installed，Sileo 随后报「dpkg 被中断」。
+case "$1" in
+remove|deconfigure)
+(
+    jb="@JBROOT@"
+    [ -n "$jb" ] || jb="@JPATH@"
+    # 绝不把 /var/jb 软链（roothide 下指向 /）当成根。
+    if [ ! -x "$jb/usr/bin/insulation-charge" ]; then
+        jb=""
+        for candidate in /var/containers/Bundle/Application/.jbroot-*; do
+            if [ -x "$candidate/usr/bin/insulation-charge" ]; then
+                jb="$candidate"
+                break
+            fi
+        done
+    fi
+    if [ -z "$jb" ] && [ -x /var/jb/usr/bin/insulation-charge ] && [ ! -L /var/jb ]; then
+        jb=/var/jb
+    fi
+    if [ -x "$jb/usr/bin/insulation-charge" ]; then
+        "$jb/usr/bin/insulation-charge" reset >/dev/null 2>&1 || true
+    fi
+    launchctl bootout system/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
+    launchctl bootout user/501/com.be-huge.insulation-extras.charge >/dev/null 2>&1 || true
+    # 功耗墙守护：停掉，并把功率份额交还系统默认。
+    launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+    launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+    # 高压快充守护已移除（HVC 档位键固件只读），旧版本残留的实例一并停掉。
+    launchctl bootout system/com.be-huge.insulation-extras.hvc >/dev/null 2>&1 || true
+    launchctl bootout system/com.be-huge.insulation-extras.display >/dev/null 2>&1 || true
+    launchctl bootout user/501/com.be-huge.insulation-extras.display >/dev/null 2>&1 || true
+    # 用户配置（越狱根内的 Preferences）在卸载时保留，重装即可恢复；
+    # 这里只清掉那个已废弃守护的日志。
+    rm -f "$jb/var/mobile/Library/Preferences/insulation-display.log" 2>/dev/null || true
+    rm -f /var/mobile/Library/Logs/insulation-display.log 2>/dev/null || true
+) || true
+;;
+esac
+exit 0
