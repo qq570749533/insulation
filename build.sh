@@ -1,6 +1,6 @@
 #!/bin/sh
 # insulation-extras | 把「扩展功能」并进 insulation 原包，只产出 roothide（隐根）deb。
-# 用法： sh build.sh            （默认版本 1.3.2）
+# 用法： sh build.sh            （默认版本 1.3.3）
 #        sh build.sh 0.1.40.1   （自定义版本）
 #
 # 产物与原包一致：扩展项并进原面板（改 Root.plist），dylib / 守护都是
@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 # 用相对路径；打包用的 dpkg-deb / ldid / lipo 认相对路径，两不耽误。
 cd "$ROOT" || exit 1
 ROOT=.
-VERSION=${1:-1.3.2}
+VERSION=${1:-1.3.3}
 OUT="${INS_OUT:-out-apelin}"
 SRC="$ROOT/src"
 THEOS_DIR=${THEOS:-$HOME/theos-roothide}

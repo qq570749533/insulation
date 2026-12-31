@@ -12,6 +12,8 @@
 #include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 // roothide 重映射下 ObjC 字符串常量的 __cfstring 内部指针存在风险，
@@ -225,7 +227,59 @@ static inline BOOL INSProcessIs(NSString *name) {
 // ---------------------------------------------------------------- 运行时诊断
 // iOS 不保留历史日志，注入进程里的「钩子到底装没装上」没法事后看。
 // 这里把关键事实写成文本文件，落到越狱根内的偏好目录（见 INSPrefsDirectory），
-// 安装后直接读文件即可定位；单文件超过 256 KB 时本轮启动先清空。
+// 安装后直接读文件即可定位。
+//
+// 有界追加：每次写入都在 flock 下查大小，超过 256 KB 就只保留尾部 128 KB
+// （对齐到行首）再写新行。旧逻辑只在每个进程第一次写时检查一次，长驻
+// 进程（SpringBoard/守护）之后一直追加，日志会无限累积（实测 216 KB 还在涨）。
+// 多进程并发写同一文件靠 flock 串行化，轮转与追加在同一把锁内完成。
+static inline void INSAppendBoundedLog(NSString *path, const char *bytes, size_t length) {
+    if (!path.length || !bytes || !length) return;
+    if (length > 8192) length = 8192;
+    [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
+                              withIntermediateDirectories:YES attributes:nil error:NULL];
+    int fd = open(path.fileSystemRepresentation, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) return;
+    flock(fd, LOCK_EX);
+    struct stat st;
+    off_t size = (fstat(fd, &st) == 0) ? st.st_size : 0;
+    const off_t cap = 256 * 1024;
+    const off_t keep = 128 * 1024;
+    if (size + (off_t)length > cap && size > 0) {
+        off_t tail = size < keep ? size : keep;
+        char *buffer = (char *)malloc((size_t)tail);
+        if (buffer) {
+            ssize_t got = pread(fd, buffer, (size_t)tail, size - tail);
+            if (got > 0) {
+                // 对齐到第一行行首，免得留下半行。
+                ssize_t start = 0;
+                while (start < got && buffer[start] != '\n') start++;
+                if (start < got) start++;
+                if (start >= got) start = 0;
+                ssize_t kept = got - start;
+                ssize_t done = 0;
+                while (done < kept) {
+                    ssize_t wrote = pwrite(fd, buffer + start + done,
+                                           (size_t)(kept - done), done);
+                    if (wrote <= 0) break;
+                    done += wrote;
+                }
+                if (done == kept && ftruncate(fd, kept) == 0) size = kept;
+            }
+            free(buffer);
+        }
+    }
+    size_t done = 0;
+    while (done < length) {
+        ssize_t wrote = pwrite(fd, bytes + done, length - done, size + (off_t)done);
+        if (wrote <= 0) break;
+        done += (size_t)wrote;
+    }
+    flock(fd, LOCK_UN);
+    close(fd);
+    chmod(path.fileSystemRepresentation, 0644);
+}
+
 static inline void INSDiag(NSString *format, ...) {
     @autoreleasepool {
         va_list args;
@@ -241,28 +295,11 @@ static inline void INSDiag(NSString *format, ...) {
         NSString *line = [NSString stringWithFormat:@"%02d:%02d:%02d [%@] %@\n",
                           parts.tm_hour, parts.tm_min, parts.tm_sec, process, text];
 
-        static bool trimmed = false;
-        if (!trimmed) {
-            trimmed = true;
-            NSFileManager *manager = [NSFileManager defaultManager];
-            for (NSString *path in INSAllDiagPaths()) {
-                NSDictionary *attributes = [manager attributesOfItemAtPath:path error:NULL];
-                if (attributes && [attributes[NSFileSize] unsignedLongLongValue] > 256 * 1024) {
-                    [manager removeItemAtPath:path error:NULL];
-                }
-            }
-        }
         const char *bytes = line.UTF8String;
         size_t length = bytes ? strlen(bytes) : 0;
         if (!length) return;
         for (NSString *path in INSAllDiagPaths()) {
-            [[NSFileManager defaultManager] createDirectoryAtPath:path.stringByDeletingLastPathComponent
-                                      withIntermediateDirectories:YES attributes:nil error:NULL];
-            int fd = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0644);
-            if (fd < 0) continue;
-            write(fd, bytes, length);
-            close(fd);
-            chmod(path.fileSystemRepresentation, 0644);
+            INSAppendBoundedLog(path, bytes, length);
         }
     }
 }

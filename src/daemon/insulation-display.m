@@ -67,16 +67,9 @@ static void INSDisplayNote(NSString *fmt, ...) {
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.dateFormat = @"HH:mm:ss";
     NSString *entry = [NSString stringWithFormat:@"%@ %@\n", [formatter stringFromDate:[NSDate date]], line];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!handle) {
-        [entry writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    } else {
-        @try {
-            [handle seekToEndOfFile];
-            [handle writeData:[entry dataUsingEncoding:NSUTF8StringEncoding]];
-            [handle closeFile];
-        } @catch (__unused NSException *e) {}
-    }
+    // 与 extras 日志同一套有界追加（256 KB 上限、保留尾部），不再无限累积。
+    const char *bytes = entry.UTF8String;
+    INSAppendBoundedLog(path, bytes, bytes ? strlen(bytes) : 0);
     NSLog(@"[insulation-display] %@", line);
     printf("%s %s\n", [[formatter stringFromDate:[NSDate date]] UTF8String], [line UTF8String]);
     fflush(stdout);
