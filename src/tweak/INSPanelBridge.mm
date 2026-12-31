@@ -180,6 +180,7 @@ static void INSReplacementWrite(id self, SEL _cmd, id value, id specifier) {
 #pragma mark - 面板按钮动作（plist 里只写 action 名，实现补在这里）
 
 static void INSActionPanelDiagnostic(id self, SEL _cmd, id specifier);
+static void INSActionThermalStatus(id self, SEL _cmd, id specifier);
 
 static void INSActionOpenSource(id self, SEL _cmd, id specifier) {
     (void)_cmd; (void)specifier; (void)self;
@@ -203,6 +204,7 @@ static void INSReplacementButtonAction(id self, SEL _cmd, id specifier) {
     NSString *action = INSSpecifierProperty(specifier, @"action");
     if ([action isEqualToString:@"insOpenSource:"]) return INSActionOpenSource(self, _cmd, specifier);
     if ([action isEqualToString:@"insPanelDiagnostic:"]) return INSActionPanelDiagnostic(self, _cmd, specifier);
+    if ([action isEqualToString:@"insThermalStatus:"]) return INSActionThermalStatus(self, _cmd, specifier);
     if (insOriginalButtonAction) insOriginalButtonAction(self, _cmd, specifier);
 }
 
@@ -275,6 +277,71 @@ static void INSActionPanelDiagnostic(id self, SEL _cmd, id specifier) {
     INSShowPanelAlert(self, @"子页面诊断", INSPanelDiagnosticText());
 }
 
+#pragma mark - 温控状态弹窗（1.3.1）
+
+// insulation-power 守护每 2 秒把当前模式、让路状态、电池温度与 CLPC 预算写到
+// 越狱根内的偏好目录；面板只读这一份状态文件，不直接碰 IORegistry。
+static NSString *INSThermalStatusPath(void) {
+    NSArray<NSString *> *relative = @[@"/var/mobile/Library/Preferences/com.be-huge.insulation-extras.thermal-status.plist"];
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    for (NSString *path in relative) {
+        NSString *resolved = INSJailbreakPath(path);
+        if (resolved.length) [candidates addObject:resolved];
+        for (NSString *prefix in @[@"/var/jb", @""]) {
+            NSString *candidate = [prefix stringByAppendingString:path];
+            if (![candidates containsObject:candidate]) [candidates addObject:candidate];
+        }
+    }
+    NSFileManager *manager = [NSFileManager defaultManager];
+    for (NSString *path in candidates) {
+        if ([manager fileExistsAtPath:path]) return path;
+    }
+    return candidates.firstObject;
+}
+
+static NSString *INSThermalModeLabel(NSString *mode) {
+    if ([mode isEqualToString:S("fullPower")]) return @"防止温控降频";
+    if ([mode isEqualToString:S("lowPower")]) return @"模拟低电频率";
+    return @"苹果原生温控";
+}
+
+static NSString *INSThermalActionLabel(NSString *action) {
+    if ([action isEqualToString:S("fullPower-unrestricted")]) return @"不限频预算已应用";
+    if ([action isEqualToString:S("lowPower-budget")]) return @"低电预算已应用";
+    if ([action isEqualToString:S("yield-critical")]) return @"临界高温让路中";
+    if ([action isEqualToString:S("native")]) return @"系统原生温控";
+    return action.length ? action : @"守护未运行或刚安装";
+}
+
+static void INSActionThermalStatus(id self, SEL _cmd, id specifier) {
+    (void)_cmd; (void)specifier;
+    NSDictionary *status = [NSDictionary dictionaryWithContentsOfFile:INSThermalStatusPath()];
+    NSMutableString *text = [NSMutableString string];
+    if (!status) {
+        [text appendString:@"暂无守护状态\n守护未运行或刚安装，注销 SpringBoard 后等数秒再看\n"];
+    } else {
+        NSString *mode = [status[S("mode")] isKindOfClass:[NSString class]] ? status[S("mode")] : nil;
+        NSString *action = [status[S("action")] isKindOfClass:[NSString class]] ? status[S("action")] : nil;
+        id pressure = status[S("thermalPressure")];
+        id celsius = status[S("batteryCelsius")];
+        id budget = status[S("budgetQ24")];
+        id updated = status[S("updatedAt")];
+        id yielding = status[S("yielding")];
+        [text appendFormat:@"CPU 模式: %@\n", INSThermalModeLabel(mode)];
+        [text appendFormat:@"温控状态: %@\n", INSThermalActionLabel(action)];
+        [text appendFormat:@"温控压力: %@\n", pressure ?: @"未知"];
+        [text appendFormat:@"电池温度: %@°C\n", celsius ?: @"未知"];
+        [text appendFormat:@"CLPC 预算: %lld\n",
+            [budget respondsToSelector:@selector(longLongValue)] ? [budget longLongValue] : 0LL];
+        if ([yielding respondsToSelector:@selector(boolValue)] && [yielding boolValue]) {
+            [text appendString:@"临界高温/电池温度过高，自动让路恢复系统温控，降温后自动恢复。\n"];
+        }
+        [text appendFormat:@"更新时间: %@\n", updated ?: @"未知"];
+        [text appendString:@"芯片硬件热保护无法绕过，预算不限但跑分仍降多为硬件限频。"];
+    }
+    INSShowPanelAlert(self, @"温控状态", text);
+}
+
 static void INSReplacementDidSelect(id self, SEL _cmd, id tableView, id indexPath) {
     id specifier = INSSpecifierAtIndexPath(self, indexPath);
     NSString *identifier = INSSpecifierProperty(specifier, @"identifier");
@@ -322,6 +389,7 @@ static void INSInstallOnClass(Class hostClass) {
 
     class_addMethod(hostClass, sel_registerName("insOpenSource:"), (IMP)INSActionOpenSource, "v@:@");
     class_addMethod(hostClass, sel_registerName("insPanelDiagnostic:"), (IMP)INSActionPanelDiagnostic, "v@:@");
+    class_addMethod(hostClass, sel_registerName("insThermalStatus:"), (IMP)INSActionThermalStatus, "v@:@");
 
     // 原面板自己实现了一份 readPreferenceValue:/setPreferenceValue:specifier:
     // （读写它自己那份偏好文件），扩展项必须按 defaults 域接管，否则面板里不显示也不保存。

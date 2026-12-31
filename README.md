@@ -40,9 +40,10 @@ Hello120Hz 的全套 120Hz 能力，完整移植进 `com.be-huge.insulation` 原
 - 低电量模式 / 热状态升高时自动交还系统。
 
 ### 4. 面板：扩展项并入原印象面板
-`设置 → 解除温控` 现在多了三组：设备朝下锁屏 / 电池状态显示 / Hello 120Hz
+`设置 → 解除温控` 在原包「CPU 模式 / 防止温控暗屏 / 禁温度计弹窗 / 禁用口袋高温 / 锁定阳光暴晒」之后
+多了四组：设备朝下锁屏 / 电池状态显示 / 温控状态（含「查看温控状态」弹窗）/ Hello 120Hz
 （含优选帧率 60/80/90/100/120、全局注入、调试 HUD、应用排除列表、
-重置、注销 SpringBoard），底部一组「关于」，只有一行「开源代码」跳转源码，不带说明文字。
+重置、注销 SpringBoard），以及 Battman 信息组；底部一组「关于」，只有诊断与「开源代码」跳转源码，不带说明文字。
 
 两段实现：
 
@@ -85,8 +86,8 @@ sh build.sh 0.1.41     # 自定义版本
 # 1) 注入是否生效（SpringBoard 与设置各一行）
 #    日志里应有： [insulation-extras] loaded (SpringBoard)
 log stream --predicate 'eventMessage CONTAINS "insulation-extras"'   # 或 Console
-# 2) 设置 → 解除温控 下拉到底，看到「设备朝下锁屏 / 电池状态显示 / Hello 120Hz」三组
-# 3) 功耗墙解除守护
+# 2) 设置 → 解除温控 下拉到底，看到「设备朝下锁屏 / 电池状态显示 / 温控状态 / Hello 120Hz」
+# 3) 温控模式守护
 launchctl print system/com.be-huge.insulation-extras.power
 ```
 
@@ -314,3 +315,21 @@ Foundation/substrate 保持强链。(4) constructor 第一件事发布
 在该进程，扩大注入面只增风险。验证：覆盖安装（postinst 自动
 重启 replayd）→ 注销 → 开诊断开关录滚动画面约 6 秒 → 看
 Photos 帧率与诊断页 replayd 标记（应为新时间、掩码非 0）。
+
+## 1.3.0 / 1.3.1 温控模式改造（基于 1.3.1 deb 移植，不含智能停充）
+
+CPU 模式统一由原包 `thermalPowerMode` 三档驱动，面板不再有独立的「性能优先」开关：
+- `off`（苹果原生温控）：CLPC 配置档交还系统，注入侧不写预算；
+- `lowPower`（模拟低电频率）：持续维护 `` `pkg-low-power-target ``（Q24，默认 8388608，可用 `thermalLowPowerBudgetQ24` 覆盖）；
+- `fullPower`（防止温控降频）：`#clpc-profile-level=1` + 不限频预算 `-16777216`，机身临界高温、电池温度 ≥ 45°C 或系统热压力高时自动让路，降温后自动恢复。
+
+`src/daemon/insulation-power.m` 每 2 秒补写并把状态写到越狱根内
+`com.be-huge.insulation-extras.thermal-status.plist`（mode / action / yielding /
+thermalState / batteryCelsius / thermalPressure / budgetQ24 / budgetFound /
+wroteThisRound / updatedAt）；面板「温控状态 → 查看温控状态」只读这份文件。
+
+1.3.1 一次性清理：`postinst` 调 `insulation-power cleanup-legacy` 还原 1.3.0 对
+`com.apple.powerexperienced.*.plist` 的低电满频覆盖、删除旧偏好键
+`thermalUnlockPowerWall` / `lpmFullCPU`、CLPC 配置档交还系统；`prerm` 调
+`lpm-restore` 做卸载还原。本次移植按用户要求未包含 1.3.1 deb 中仍存在的
+SmartBatteryAPI 智能停充。

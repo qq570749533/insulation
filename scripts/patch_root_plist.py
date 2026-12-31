@@ -63,9 +63,8 @@ ITEMS = [
     switch("隐藏电池维修提示", MINE, "suppressBatteryServiceWarnings", False,
            ident="suppressBatteryServiceWarnings"),
 
-    group("性能", "开启后把 CLPC 配置档与不限频预算保持在高性能状态；机身临界高温时自动让路。GPU 频率与核心由 iOS 独占，用户态没有可写入口，因此这里不提供 GPU 开关。", "power"),
-    switch("性能优先（解除温控降频）", MINE, "thermalUnlockPowerWall", True,
-           ident="thermalUnlockPowerWall"),
+    group("温控状态", "CPU 模式选「防止温控降频」后，守护每 2 秒把 CLPC 预算保持在不限频，系统改回会立即补写；代价是更发热、更耗电，长期高温加速电池老化。机身临界高温或电池温度过高时自动让路恢复系统温控，降温后自动恢复。芯片硬件热保护无法也不应绕过，持续满载仍可能被硬件限频。", "thermal"),
+    button("查看温控状态", "insThermalStatus:", "thermalStatus"),
 
     group("Hello 120Hz", "帧率覆盖在 SpringBoard 生效；全局注入与排除列表需要注销 SpringBoard 后才完全生效。", "h120"),
     link("Hello 120Hz", "hello120hzPreRootListController", "hello120hz", "h120"),

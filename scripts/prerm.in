@@ -7,9 +7,14 @@ remove|deconfigure)
 (
     jb="@JBROOT@"
     [ -n "$jb" ] || jb="@JPATH@"
-    # 功耗墙守护：停掉，并把功率份额交还系统默认。
+    # 卸载还原：1.3.0 省电满频覆盖文件精确还原、CLPC 配置档交还系统，不留残留。
+    if [ -x "$jb/usr/bin/insulation-power" ]; then
+        "$jb/usr/bin/insulation-power" lpm-restore >/dev/null 2>&1 || true
+    fi
+    # 温控模式守护：停掉；随后重启 thermalmonitord 让系统重新下发预算。
     launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
     launchctl bootout user/501/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true
+    killall -9 thermalmonitord 2>/dev/null || true
     # 高压快充守护已移除（HVC 档位键固件只读），旧版本残留的实例一并停掉。
     launchctl bootout system/com.be-huge.insulation-extras.hvc >/dev/null 2>&1 || true
     launchctl bootout system/com.be-huge.insulation-extras.display >/dev/null 2>&1 || true

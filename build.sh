@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 # 用相对路径；打包用的 dpkg-deb / ldid / lipo 认相对路径，两不耽误。
 cd "$ROOT" || exit 1
 ROOT=.
-VERSION=${1:-1.2.9}
+VERSION=${1:-1.3.1}
 OUT="${INS_OUT:-out-apelin}"
 SRC="$ROOT/src"
 THEOS_DIR=${THEOS:-$HOME/theos-roothide}
@@ -100,7 +100,7 @@ for arch in $ARCHS; do
         $FWROOT -framework Foundation -framework UIKit -framework Preferences -lobjc \
         -install_name /Library/MobileSubstrate/DynamicLibraries/InsulationBattery.dylib
 
-    # --- 功耗墙解除守护：独立 root 守护写 AppleCLPC（注入 thermalmonitord 的定时器
+    # --- 温控模式守护：独立 root 守护写 AppleCLPC（注入 thermalmonitord 的定时器
     #     在本机不触发，实测压低后无人补回，所以改由这个常驻进程执行）。
     echo "  build[$arch] insulation-power"
     $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
@@ -321,7 +321,7 @@ package_scheme() {
     cat > "$debian/control" <<EOF
 Package: com.huayuarc.insulation
 Name: 解除温控
-Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、性能优先（CLPC 配置档 + 不限频预算），以及 Battman 硬件信息页和 Hello 120Hz 帧率覆盖。
+Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Battman 硬件信息页和 Hello 120Hz 帧率覆盖。
 Maintainer: doimty
 Author: be-huge & doimty
 Section: Tweaks

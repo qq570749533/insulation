@@ -183,7 +183,15 @@ configure)
     rm -f "$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.display.plist" || true
     rm -f "$jb/usr/bin/insulation-display" || true
 
-    # 功耗墙解除守护（root，写 AppleCLPC）。停下旧实例再拉起，让新二进制生效。
+    # 1.3.1 一次性清理（从 1.2.9/1.3.0 升级都安全、幂等）：还原 1.3.0
+    # 省电满频的 powerexperienced 覆盖文件、删除旧偏好键
+    # thermalUnlockPowerWall/lpmFullCPU、CLPC 配置档交还系统。
+    if [ -x "$jb/usr/bin/insulation-power" ]; then
+        "$jb/usr/bin/insulation-power" cleanup-legacy >/dev/null 2>&1 || true
+    fi
+
+    # 温控模式守护（root，持续应用 CPU 模式到 AppleCLPC，临界高温让路）。
+    # 停下旧实例再拉起，让新二进制生效。
     power_plist="$jb/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist"
     if [ -f "$power_plist" ]; then
         launchctl bootout system/com.be-huge.insulation-extras.power >/dev/null 2>&1 || true

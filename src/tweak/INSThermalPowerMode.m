@@ -50,8 +50,6 @@
 // 扩展项自己的偏好域：面板里的扩展行都写这里。
 #define kINSExtrasPrefsDomain "com.be-huge.insulation-extras"
 #define kINSLowPowerBudgetKey "thermalLowPowerBudgetQ24"
-// 性能优先开关（扩展域），由 insulation-power 守护执行。
-#define kINSUnlockPowerWallKey "thermalUnlockPowerWall"
 
 // Q24 定点：{低功耗预算, 不限}。见文件头的标定表：0.25~0.375 以下是断崖，
 // 2.5 以上等于完全不限，所以取 0.5 —— 断崖右侧、离「等于没限」也还有距离。
@@ -168,26 +166,34 @@ static int INSReadLowPowerTarget(void) {
 static void INSThermalTick(void) {
     @autoreleasepool {
         NSString *mode = INSThermalStringPreference(kINSThermalPowerModeKey);
-        BOOL lowPower = [mode.lowercaseString containsString:@"low"];
-        int wanted = lowPower ? INSCurrentLowPowerTarget() : kINSUnrestrictedTargetQ24;
-        char wantedText[32];
-        snprintf(wantedText, sizeof wantedText, "%d", wanted);
+        NSString *normalized = mode.lowercaseString;
+        // 1.3.0 起 CPU 模式统一为三档：off（苹果原生温控）/ lowPower（模拟低电频率）/
+        // fullPower（防止温控降频）。off 时彻底不写 CLPC，交还系统自行下发。
+        BOOL isLow = [normalized containsString:@"low"];
+        BOOL isFull = [normalized containsString:@"full"];
+        BOOL modeChanged = (gINSLastPowerMode == NULL) || (mode == nil && gINSLastPowerMode != NULL)
+            || (mode && gINSLastPowerMode && ![mode isEqualToString:S(gINSLastPowerMode)]);
+        if (modeChanged) {
+            if (gINSLastPowerMode) free((void *)gINSLastPowerMode);
+            const char *copied = strdup(mode.UTF8String ?: "");
+            gINSLastPowerMode = copied;
+        }
+        if (!isLow && !isFull) {
+            if (modeChanged) {
+                gINSLastLowPower = false;
+                INSDiag(@"[thermalpower] mode=%@：交还系统原生温控", mode ?: @"<未设置>");
+            }
+            return;
+        }
 
+        int wanted = isLow ? INSCurrentLowPowerTarget() : kINSUnrestrictedTargetQ24;
         // 模式没变、值也没被人改过，就什么都不做。
         // 特别地：tmd 重启后属性还在（它存在 CLPC 驱动里），不要再「先写哨兵逼它重算」——
         // 实测那样会让 CLPC 重算出一轮极低限值，30-60 秒里只有 300-400 MHz。
-        BOOL modeChanged = (gINSLastPowerMode == NULL) || (mode == nil && gINSLastPowerMode != NULL)
-            || (mode && gINSLastPowerMode && ![mode isEqualToString:S(gINSLastPowerMode)]);
         int observed = INSReadLowPowerTarget();
-        // 值被改回去了（系统自己写了、重启复位了）也要补回来，所以drift 同样触发下发。
+        // 值被改回去了（系统自己写了、重启复位了）也要补回来，所以 drift 同样触发下发。
         if (!modeChanged && observed == wanted) return;
-
-        if (modeChanged && mode) {
-            if (gINSLastPowerMode) free((void *)gINSLastPowerMode);
-            const char *copied = strdup(mode.UTF8String ?: "");
-            if (copied) gINSLastPowerMode = copied;
-        }
-        gINSLastLowPower = lowPower;
+        gINSLastLowPower = isLow;
 
         if (observed == wanted) {
             INSDiag(@"[thermalpower] mode=%@：`pkg-low-power-target 已是 %d (%.3f)，无需下发",
@@ -197,7 +203,7 @@ static void INSThermalTick(void) {
         if (!INSApplyLowPowerTarget(wanted)) return;
         INSDiag(@"[thermalpower] mode=%@ → `pkg-low-power-target=%d (%.3f, %@) 原值=%d",
                 mode ?: @"<未设置>", wanted, wanted / 16777216.0,
-                lowPower ? @"低功耗" : @"不限", observed);
+                isLow ? @"低功耗" : @"不限", observed);
     }
 }
 

@@ -1,24 +1,20 @@
-// insulation-extras | 性能档守护（root LaunchDaemon）
+// insulation-extras | 温控模式守护（root LaunchDaemon，1.3.1）
 //
-// 为什么是独立守护：实测本机 thermalmonitord 里注入模块的 dispatch 定时器不触发
-// （把 `pkg-low-power-target 压低后 6 秒无人补回），而 root 直接写 CLPC 属性成功。
-// 所以这些写入放进常驻 root 守护，用 sleep 循环驱动，不依赖 GCD 定时器与注入进程。
+// 1.3.0 起 CPU 模式统一由原包 `thermalPowerMode` 三档驱动，不再有独立的
+// 「性能优先」开关：
+//   off       → 苹果原生温控，CLPC 配置档交还系统，不写预算；
+//   lowPower  → 模拟低电频率，持续维护 `pkg-low-power-target`（Q24 预算）；
+//   fullPower → 防止温控降频，CLPC 配置档置 1 + 不限频预算（-16777216）；
+//               机身临界高温或电池温度过高时自动让路，降温后自动恢复。
 //
-// 本机（iPhone14,2 / T8110 CLPC / iOS 16.1.2）逐键实测结果 —— 写「不同值」再回读：
-//   持久生效：
-//     `pkg-low-power-target        -16777216 = -1.0（不限频）
-//     `pkg-hip-power-target        1090519040 = 65.0 W（Q24）
-//     #clpc-profile-level          0 → 1（CLPC 配置档）
-//   写完立刻被驱动回滚（不可用，勿再尝试）：
-//     `pkg-avg-therm-power-target、~pkg-avg-max-power、~pkg-lowpeak-max-power、
-//     ~pkg-power-split-gpu-fraction、~pkg-power-split-cpu-fraction、
-//     #cpu-core-mask-cluster-0/1、#pkg-avg-therm-power-target-tc
-//   注意：这些回滚键用「写回原值」是测不出来的（kr 照样返回 0），必须写不同值再读。
+// 守护每 2 秒补写一次，并把当前状态写到越狱根内偏好目录的
+// com.be-huge.insulation-extras.thermal-status.plist，设置页「查看温控状态」
+// 只读这份文件；状态文件与 CLPC 写入都在 root 进程里完成。
 //
-// 结论：这台机器的温控功耗上限本来就是 65 W（远高于整机真实峰值），所以
-// 「解除功耗墙」没有额外的天花板可抬；真正能动的只有 CLPC 配置档与不限频预算。
-// GPU 侧没有频率/核心旋钮（AGXAccelerator 只暴露静态信息），份额键又被回滚，
-// 因此不存在用户态的「GPU 全开」。这些都不打包假开关。
+// 1.3.1 另提供两个维护子命令：
+//   cleanup-legacy → 还原 1.3.0 的 powerexperienced 低电满频覆盖、删除旧偏好键
+//                    thermalUnlockPowerWall / lpmFullCPU、CLPC 配置档交还系统；
+//   lpm-restore    → 卸载时只做 powerexperienced 覆盖还原。
 #include "../include/INSBase.h"
 #include <IOKit/IOKitLib.h>
 #include <signal.h>
@@ -30,15 +26,28 @@ extern kern_return_t INSRegistrySetCFProperty(io_registry_entry_t, CFStringRef, 
 
 #define kINSMasterPort 0
 
-// 开关（扩展域）。缺省即开启：用户要的是「默认优先高性能输出」。
-static const char *const kINSPerformanceKey = "thermalUnlockPowerWall";
+#define kINSThermalPrefsDomain "com.be-huge.insulation-prefs"
+#define kINSThermalPowerModeKey "thermalPowerMode"
+#define kINSLowPowerBudgetKey "thermalLowPowerBudgetQ24"
+#define kINSLegacyUnlockKey "thermalUnlockPowerWall"
+#define kINSLegacyLPMFullKey "lpmFullCPU"
 
-// 只在「不同」时才写，避免每 2 秒和系统拉锯。
-static const struct { const char *key; int64_t on; int64_t off; } kINSProfileKeys[] = {
-    { "#clpc-profile-level", 1, 0 },
+#define kINSLowPowerDefaultQ24 8388608          // 0.5（Q24）
+#define kINSUnrestrictedQ24 (-16777216)         // -1.0：不限
+#define kINSBudgetFloorQ24 4194304              // 0.25：再低掉进断崖
+#define kINSBudgetCeilingQ24 16777216           // 1.0：再高等于不限
+#define kINSBatteryCriticalC 45.0               // 电池温度让路阈值
+
+static const char *const kINSStatusFileName = "com.be-huge.insulation-extras.thermal-status.plist";
+static const char *const kINSBackupFileName = "com.be-huge.insulation-extras.lpm-backup.plist";
+static const char *const kINSLPMStatusFileName = "com.be-huge.insulation-extras.lpm-status.plist";
+
+static const char *const kINSLPMFiles[] = {
+    "/private/var/root/Library/Preferences/com.apple.powerexperienced.test.devicecontext.plist",
+    "/private/var/root/Library/Preferences/com.apple.powerexperienced.testdevicecontext.plist",
 };
 
-static int64_t INSGetNumber(CFStringRef key, BOOL *found) {
+static int64_t INSCLPCGet(CFStringRef key, BOOL *found) {
     if (found) *found = NO;
     io_registry_entry_t service = IOServiceGetMatchingService(kINSMasterPort, IOServiceMatching("AppleCLPC"));
     if (!service) return 0;
@@ -54,7 +63,7 @@ static int64_t INSGetNumber(CFStringRef key, BOOL *found) {
     return ok ? raw : 0;
 }
 
-static BOOL INSSetNumber(CFStringRef key, int64_t value) {
+static BOOL INSCLPCSet(CFStringRef key, int64_t value) {
     io_registry_entry_t service = IOServiceGetMatchingService(kINSMasterPort, IOServiceMatching("AppleCLPC"));
     if (!service) return NO;
     CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &value);
@@ -64,59 +73,199 @@ static BOOL INSSetNumber(CFStringRef key, int64_t value) {
     return kr == KERN_SUCCESS;
 }
 
-static BOOL INSPrefDefaultOn(NSDictionary *prefs, const char *key) {
-    id value = prefs[S(key)];
-    if (!value || ![value respondsToSelector:@selector(boolValue)]) return YES; // 缺省开启
-    return [value boolValue];
+static void INSRestoreProfile(void) {
+    CFStringRef key = CFSTR("#clpc-profile-level");
+    if (INSCLPCGet(key, NULL) != 0) INSCLPCSet(key, 0);
 }
 
-static void INSApply(void) {
+// 原包偏好域：cfprefsd、越狱根镜像与真实根依次回退（真实根会被 Dopamine var 清理删掉）。
+static NSString *INSThermalMode(void) {
+    CFPropertyListRef cached = CFPreferencesCopyValue(CFSTR(kINSThermalPowerModeKey),
+                                                      CFSTR(kINSThermalPrefsDomain),
+                                                      kCFPreferencesCurrentUser,
+                                                      kCFPreferencesAnyHost);
+    NSString *result = nil;
+    if (cached) {
+        if (CFGetTypeID(cached) == CFStringGetTypeID()) result = [(__bridge NSString *)cached copy];
+        CFRelease(cached);
+        if (result) return result;
+    }
+    NSString *mirror = INSMirrorPrefsPath(S(kINSThermalPrefsDomain));
+    for (NSString *path in @[mirror ?: @"",
+                             INSJailbreakPath(@"/var/mobile/Library/Preferences/com.be-huge.insulation-prefs.plist") ?: @"",
+                             @"/var/mobile/Library/Preferences/com.be-huge.insulation-prefs.plist"]) {
+        if (!path.length) continue;
+        id stored = [NSDictionary dictionaryWithContentsOfFile:path][S(kINSThermalPowerModeKey)];
+        if ([stored isKindOfClass:[NSString class]]) return [stored copy];
+    }
+    return nil;
+}
+
+static int64_t INSLowPowerBudget(void) {
+    NSDictionary *prefs = INSReadPrefs();
+    id raw = prefs[S(kINSLowPowerBudgetKey)];
+    if (![raw respondsToSelector:@selector(longLongValue)]) return kINSLowPowerDefaultQ24;
+    int64_t value = [raw longLongValue];
+    if (value < kINSBudgetFloorQ24) value = kINSBudgetFloorQ24;
+    if (value > kINSBudgetCeilingQ24) value = kINSBudgetCeilingQ24;
+    return value;
+}
+
+static double INSBatteryCelsius(void) {
+    io_registry_entry_t service = IOServiceGetMatchingService(kINSMasterPort, IOServiceMatching("AppleSmartBattery"));
+    if (!service) return -1.0;
+    CFTypeRef value = IORegistryEntryCreateCFProperty(service, CFSTR("Temperature"), kCFAllocatorDefault, 0);
+    IOObjectRelease(service);
+    if (!value) return -1.0;
+    double raw = 0;
+    BOOL ok = NO;
+    if (CFGetTypeID(value) == CFNumberGetTypeID())
+        ok = CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, &raw);
+    CFRelease(value);
+    // AppleSmartBattery 的 Temperature 是 10 倍摄氏度整数。
+    return ok ? raw / 10.0 : -1.0;
+}
+
+static int64_t INSNotifyState(const char *name) {
+    int token = 0;
+    if (notify_register_check(name, &token) != NOTIFY_STATUS_OK) return 0;
+    uint64_t state = 0;
+    int status = notify_get_state(token, &state);
+    notify_cancel(token);
+    return status == NOTIFY_STATUS_OK ? (int64_t)state : 0;
+}
+
+static NSString *INSStatusFilePath(void) {
+    NSString *logical = [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:S(kINSStatusFileName)];
+    NSString *resolved = INSJailbreakPath(logical);
+    if (resolved.length) return resolved;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:[@"/var/jb" stringByAppendingPathComponent:logical]])
+        return [@"/var/jb" stringByAppendingPathComponent:logical];
+    return logical;
+}
+
+static void INSWriteStatus(NSDictionary *status) {
+    NSString *path = INSStatusFilePath();
+    [status writeToFile:path atomically:YES];
+    chmod(path.fileSystemRepresentation, 0644);
+    if (geteuid() == 0) chown(path.fileSystemRepresentation, 501, 501);
+}
+
+static void INSApplyThermal(void) {
     @autoreleasepool {
-        NSDictionary *prefs = INSReadPrefs();
-        BOOL on = INSPrefDefaultOn(prefs, kINSPerformanceKey);
+        NSString *mode = INSThermalMode();
+        NSString *normalized = mode.lowercaseString ?: @"off";
+        BOOL isLow = [normalized containsString:@"low"];
+        BOOL isFull = [normalized containsString:@"full"];
+        NSInteger thermalState = [NSProcessInfo processInfo].thermalState;
+        double battery = INSBatteryCelsius();
+        int64_t pressure = INSNotifyState("com.apple.system.thermalpressurelevel");
+        if (!pressure) pressure = INSNotifyState("com.apple.system.thermalpressure");
+        CFStringRef budgetKey = CFSTR("`pkg-low-power-target");
+        BOOL budgetFound = NO;
+        int64_t currentBudget = INSCLPCGet(budgetKey, &budgetFound);
+        int64_t wantedBudget = currentBudget;
+        NSString *action = @"native";
+        BOOL yielding = NO;
+        BOOL wroteThisRound = NO;
 
-        // 机身临界高温：那一刻系统的保护动作比帧率重要，整段让路。
-        if (on && NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateCritical) {
-            static NSTimeInterval sLastWarn = 0;
-            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
-            if (now - sLastWarn > 60) {
-                sLastWarn = now;
-                INSDiag(@"[powerwall] 临界高温，暂停性能档");
-            }
-            return;
-        }
-
-        // 性能档：CLPC 配置档 + 不限频预算（-1.0 = 不限）。
-        // 这是本机唯一真正持久生效的两类写入，见文件头的逐键实测。
-        if (on) {
-            BOOL changed = NO;
-            const size_t count = sizeof(kINSProfileKeys) / sizeof(kINSProfileKeys[0]);
-            for (size_t i = 0; i < count; i++) {
-                CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault,
-                                                            kINSProfileKeys[i].key, kCFStringEncodingUTF8);
-                if (!key) continue;
-                BOOL found = NO;
-                int64_t current = INSGetNumber(key, &found);
-                if (!found || current != kINSProfileKeys[i].on) {
-                    changed = INSSetNumber(key, kINSProfileKeys[i].on) || changed;
+        if (isLow) {
+            action = @"lowPower-budget";
+            wantedBudget = INSLowPowerBudget();
+            INSRestoreProfile();
+        } else if (isFull) {
+            // 临界高温、电池过烫或系统热压力高时让路；降温后下一轮自动恢复。
+            if (thermalState >= NSProcessInfoThermalStateCritical
+                || (battery > 0 && battery >= kINSBatteryCriticalC)
+                || pressure >= 2) {
+                action = @"yield-critical";
+                yielding = YES;
+                INSRestoreProfile();
+                static NSTimeInterval sLastWarn = 0;
+                NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+                if (now - sLastWarn > 60) {
+                    sLastWarn = now;
+                    INSDiag(@"[thermal] 临界高温让路 thermalState=%ld battery=%.1fC pressure=%lld",
+                            (long)thermalState, battery, (long long)pressure);
                 }
-                CFRelease(key);
-            }
-            static BOOL sReported = NO;
-            if (changed || !sReported) {
-                sReported = YES;
-                INSDiag(@"[powerwall] 性能档已应用（CLPC profile + 不限频预算）");
+            } else {
+                action = @"fullPower-unrestricted";
+                wantedBudget = kINSUnrestrictedQ24;
+                if (INSCLPCGet(CFSTR("#clpc-profile-level"), NULL) != 1)
+                    wroteThisRound = INSCLPCSet(CFSTR("#clpc-profile-level"), 1) || wroteThisRound;
             }
         } else {
-            // 关掉时把配置档交还系统；不限频预算交给温控模块按模式决定。
-            static BOOL sRestored = NO;
-            if (!sRestored) {
-                CFStringRef key = CFSTR("#clpc-profile-level");
-                if (INSGetNumber(key, NULL) != 0) INSSetNumber(key, 0);
-                sRestored = YES;
-                INSDiag(@"[powerwall] 性能档已关闭，CLPC 配置档交还系统");
+            INSRestoreProfile();
+        }
+
+        if (!yielding && !isLow && !isFull) {
+            // 原生温控不主动写预算，仅交还配置档。
+        } else if (!budgetFound || currentBudget != wantedBudget) {
+            wroteThisRound = INSCLPCSet(budgetKey, wantedBudget) || wroteThisRound;
+            INSDiag(@"[thermal] mode=%@ 预算补写 %lld -> %lld (%.3f) thermalState=%ld battery=%.1fC pressure=%lld",
+                    mode ?: @"off", (long long)currentBudget, (long long)wantedBudget,
+                    wantedBudget / 16777216.0, (long)thermalState, battery, (long long)pressure);
+        }
+
+        NSDictionary *status = @{
+            S("mode"): normalized,
+            S("action"): action,
+            S("yielding"): @(yielding),
+            S("thermalState"): @(thermalState),
+            S("batteryCelsius"): @(battery),
+            S("thermalPressure"): @(pressure),
+            S("budgetQ24"): @(wantedBudget),
+            S("budgetFound"): @(budgetFound),
+            S("wroteThisRound"): @(wroteThisRound),
+            S("updatedAt"): [NSDate date],
+        };
+        INSWriteStatus(status);
+    }
+}
+
+// 还原 1.3.0 对 powerexperienced 的覆盖：优先按备份恢复，没有备份则删除覆盖文件。
+static void INSLPMRestore(void) {
+    @autoreleasepool {
+        NSString *backupPath = INSJailbreakPath(
+            [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:S(kINSBackupFileName)]);
+        NSDictionary *backup = backupPath.length
+            ? [NSDictionary dictionaryWithContentsOfFile:backupPath] : nil;
+        NSFileManager *manager = [NSFileManager defaultManager];
+        for (size_t i = 0; i < sizeof(kINSLPMFiles) / sizeof(kINSLPMFiles[0]); i++) {
+            NSString *path = S(kINSLPMFiles[i]);
+            NSDictionary *entry = [backup[path] isKindOfClass:[NSDictionary class]] ? backup[path] : nil;
+            BOOL existed = entry ? [entry[S("existed")] boolValue] : NO;
+            id contents = entry[S("contents")];
+            if (existed && contents) {
+                NSData *data = [contents isKindOfClass:[NSData class]] ? contents
+                    : [NSPropertyListSerialization dataWithPropertyList:contents
+                                                                 format:NSPropertyListXMLFormat_v1_0
+                                                                options:0 error:NULL];
+                [data writeToFile:path options:0 error:NULL];
+            } else {
+                [manager removeItemAtPath:path error:NULL];
             }
         }
+        if (backupPath.length) [manager removeItemAtPath:backupPath error:NULL];
+        NSString *lpmStatus = INSJailbreakPath(
+            [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:S(kINSLPMStatusFileName)]);
+        if (lpmStatus.length) [manager removeItemAtPath:lpmStatus error:NULL];
+        INSDiag(@"[lpm] 还原完成");
+    }
+}
+
+static void INSCleanupLegacy(void) {
+    @autoreleasepool {
+        INSLPMRestore();
+        NSMutableDictionary *prefs = [INSReadPrefs() mutableCopy];
+        if (!prefs) prefs = [NSMutableDictionary dictionary];
+        BOOL changed = NO;
+        if (prefs[S(kINSLegacyUnlockKey)]) { [prefs removeObjectForKey:S(kINSLegacyUnlockKey)]; changed = YES; }
+        if (prefs[S(kINSLegacyLPMFullKey)]) { [prefs removeObjectForKey:S(kINSLegacyLPMFullKey)]; changed = YES; }
+        if (changed) INSWritePrefs(prefs);
+        INSRestoreProfile();
+        INSDiag(@"[thermal] 已清理旧偏好键 thermalUnlockPowerWall/lpmFullCPU");
+        INSDiag(@"[thermal] CLPC 配置档交还系统");
     }
 }
 
@@ -124,13 +273,23 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
         signal(SIGHUP, SIG_IGN);
-        if (argc > 1 && strcmp(argv[1], "once") == 0) {
-            INSApply();
-            return 0;
+        if (argc > 1) {
+            if (strcmp(argv[1], "cleanup-legacy") == 0) {
+                INSCleanupLegacy();
+                return 0;
+            }
+            if (strcmp(argv[1], "lpm-restore") == 0) {
+                INSLPMRestore();
+                return 0;
+            }
+            if (strcmp(argv[1], "once") == 0) {
+                INSApplyThermal();
+                return 0;
+            }
         }
-        INSDiag(@"== powerwall 守护启动 uid=%d", (int)getuid());
+        INSDiag(@"== thermal 守护启动 uid=%d 模式=%@", (int)getuid(), INSThermalMode() ?: @"off");
         for (;;) {
-            @autoreleasepool { INSApply(); }
+            @autoreleasepool { INSApplyThermal(); }
             sleep(2);
         }
     }
