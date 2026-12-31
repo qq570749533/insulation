@@ -344,12 +344,15 @@ SmartBatteryAPI 智能停充。
    版本时会明确提示。旧版无后缀文件仅在两者都不存在时兜底读取。
 2. `backboardd` 无注入标记：它是开机常驻进程，安装/升级/注销 SpringBoard
    都不会重启它，旧进程一直持有开机时加载的 dylib（无标记、无 CA 帧时长
-   hook），全局帧率覆盖静默失效。`postinst` 现在安装后 `launchctl kickstart
-   -k system/com.apple.backboardd`（失败退回 `killall -9 backboardd`），
-   代价是一次 respring；诊断页对无标记的 backboardd 给出提示。
+   hook），全局帧率覆盖静默失效。重启 backboardd 会连带 SpringBoard 注销，
+   因此**不在 `postinst` 安装阶段执行**（否则 dpkg 未装完就注销、安装中断）；
+   改为安装完成后在 Hello 120Hz 设置页点「重启显示服务（backboardd）」
+   （面板发 notify state，root 温控守护在约 2 秒后执行 `launchctl kickstart
+   -k system/com.apple.backboardd`，或手动 `insulation-power restart-backboardd`），
+   也可以重启设备/重新越狱。诊断页对无标记的 backboardd 给出提示。
 
-验证：覆盖安装后重启设备/重新越狱（或直接依赖 postinst 的 backboardd
-重启）→ 打开「录屏诊断日志」→ 录一段持续滚动画面 → 「查看录屏诊断」
+验证：覆盖安装（安装过程不注销）→ 如需 backboardd 全局帧率覆盖，点
+「重启显示服务」→ 打开「录屏诊断日志」→ 录一段持续滚动画面 → 「查看录屏诊断」
 确认 `进程: replayd`、`平均=xx fps` 与 `已复造` 计数。
 
 ## 1.3.1 修复：温控状态弹窗两处读数错误

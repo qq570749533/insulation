@@ -212,13 +212,11 @@ configure)
     launchctl kickstart -k system/com.apple.replayd >/dev/null 2>&1 \
         || killall replayd 2>/dev/null || true
 
-    # backboardd 同样是开机常驻进程，安装/升级/注销 SpringBoard
-    # 都不会重启它。旧进程一直持有开机时加载的 dylib，新版的注入标记和
-    # CA 帧时长 hook 都装不进去（真机诊断表现为 backboardd「无标记」，
-    # 全局帧率覆盖静默失效）。安装时踢一次让它重新走 spawn 注入；
-    # 代价是一次 respring（SpringBoard 随 backboardd 重启）。
-    launchctl kickstart -k system/com.apple.backboardd >/dev/null 2>&1 \
-        || killall -9 backboardd 2>/dev/null || true
+    # backboardd 是开机常驻进程，安装/升级/注销 SpringBoard 都不会重启它；
+    # 旧进程持有开机时加载的 dylib 时没有注入标记与 CA 帧时长 hook。
+    # 但重启 backboardd 会连带 SpringBoard 注销，绝不能在安装脚本里做
+    # （会导致 dpkg 未完成就注销、安装被打断）。改由面板「重启显示服务」
+    # 按钮或手动重启设备/重新越狱，在安装完成后按需触发。
 
     # 1.0.39 起高压快充功能移除（HVC 档位键在本机固件里是 NotWritable，
     # 用户态无法强制高压档）。清理旧版留下的 provider dylib、过滤表、

@@ -395,8 +395,9 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
         }
     }
     if (backboardMissing) {
-        [markers appendString:@"  注: backboardd 是开机常驻进程，升级插件后不会自动重启，\n"
-                            @"      仍加载旧 dylib 时就没有标记；重启设备/重新越狱后生效。\n"];
+        [markers appendString:@"  注: backboardd 是开机常驻进程，安装/升级后不会自动重启，\n"
+                            @"      仍加载旧 dylib 时就没有标记；装完后点「重启显示服务」，\n"
+                            @"      或重启设备/重新越狱后生效。\n"];
     }
     [markers appendString:@"\n"];
     if (text.length) {
@@ -568,6 +569,10 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
         H120Text(@"If replayd has no injection marker, restart it so the tweak loads into the new process",
                  @"诊断里 replayd 无注入标记时点此重启，让插件注入新进程（安装时也会自动重启）"),
         @"arrow.clockwise.circle", 68, YES, NO)];
+    [actions addObject:H120Row(@"restartbackboardd", H120Text(@"Restart Display Service", @"重启显示服务（backboardd）"),
+        H120Text(@"Overrides global frame rate via backboardd. Resprings once; use after installation completes.",
+                 @"用于让常驻的 backboardd 加载新 dylib、启用全局帧率覆盖；会触发一次注销，请在安装完成后再点"),
+        @"display.2", 76, YES, NO)];
     [actions addObject:H120Row(@"hud", H120HUDEnabled() ? H120Text(@"Disable Debug HUD", @"关闭调试")
         : H120Text(@"Enable Debug HUD", @"打开调试"), H120Text(@"Show system-level debug information", @"显示系统级的调试信息"),
         @"lasso", 50, YES, NO)];
@@ -596,6 +601,13 @@ static NSDictionary *H120Row(NSString *identifier, NSString *title, NSString *su
                        @"已发送重启信号。请重新录一段，再看诊断里 replayd 是否出现注入标记。")
             : H120Text(@"Could not signal replayd directly; asked SpringBoard to retry. If the marker is still missing after recording, reinstall the package or reboot and re-jailbreak.",
                        @"直接发信号被沙盒拒绝，已请 SpringBoard 重试。若录屏后标记仍缺失，请重装本包（安装时以 root 重启 replayd），或重启手机重新越狱。"));
+    } else if ([identifier isEqual:@"restartbackboardd"]) {
+        BOOL sent = H120RequestBackboardRestart();
+        H120Alert(self, sent
+            ? H120Text(@"Display service will restart in ~2 seconds (one respring). Wait until installation finishes before tapping.",
+                       @"已请求 root 守护在约 2 秒后重启 backboardd（会注销一次）。请确认安装已完成后再使用。")
+            : H120Text(@"Could not send restart request.",
+                       @"无法发出重启请求，请重启设备/重新越狱后生效。"));
     } else if ([identifier isEqual:@"hud"]) {
         if (!H120SetHUDEnabled(!H120HUDEnabled())) {
             H120Alert(self, H120Text(@"This system does not provide the debug HUD interface.", @"当前系统未提供调试信息接口。"));

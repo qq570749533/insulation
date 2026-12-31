@@ -28,6 +28,8 @@ FOUNDATION_EXPORT uint64_t H120ReadInjectionMarker(NSString *process);
 // 侧 notify 监听共用。
 FOUNDATION_EXPORT BOOL H120RestartReplayd(void);
 FOUNDATION_EXPORT NSString * const H120RestartReplaydNotification;
+// 请求 root 温控守护重启 backboardd（面板在安装完成后按需触发，避免安装脚本里注销）。
+FOUNDATION_EXPORT BOOL H120RequestBackboardRestart(void);
 FOUNDATION_EXPORT void H120PublishDiagnosticState(uint64_t value);
 FOUNDATION_EXPORT uint64_t H120ReadDiagnosticState(void);
 // 录屏诊断文本：replayd 写、设置页读。候选路径多个，写全部能写的。

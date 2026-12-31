@@ -19,6 +19,18 @@
 NSString * const H120PreferencesDomain = @"cn.zqbb.fix120hz";
 NSString * const H120PreferencesNotification = @"cn.zqbb.hello.120hz.notif";
 NSString * const H120RestartReplaydNotification = @"cn.zqbb.hello.120hz.restartreplayd";
+static NSString * const H120RestartBackboarddNotify = @"com.be-huge.insulation-extras.restart-backboardd";
+
+BOOL H120RequestBackboardRestart(void) {
+    // 用当前秒级时间戳作为 notify state：root 守护比对时间戳，只处理新请求。
+    int token = 0;
+    if (notify_register_check(H120RestartBackboarddNotify.UTF8String, &token) != NOTIFY_STATUS_OK) return NO;
+    uint64_t stamp = (uint64_t)[NSDate date].timeIntervalSince1970;
+    BOOL ok = notify_set_state(token, stamp) == NOTIFY_STATUS_OK;
+    notify_post(H120RestartBackboarddNotify.UTF8String);
+    notify_cancel(token);
+    return ok;
+}
 
 BOOL H120RestartReplayd(void) {
     // sysctl KERN_PROC_ALL 枚举进程找 replayd，发 SIGTERM 让 launchd

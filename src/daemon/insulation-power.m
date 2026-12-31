@@ -19,6 +19,7 @@
 #include <IOKit/IOKitLib.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 extern kern_return_t INSRegistrySetCFProperty(io_registry_entry_t, CFStringRef, CFTypeRef)
@@ -41,6 +42,8 @@ extern kern_return_t INSRegistrySetCFProperty(io_registry_entry_t, CFStringRef, 
 static const char *const kINSStatusFileName = "com.be-huge.insulation-extras.thermal-status.plist";
 static const char *const kINSBackupFileName = "com.be-huge.insulation-extras.lpm-backup.plist";
 static const char *const kINSLPMStatusFileName = "com.be-huge.insulation-extras.lpm-status.plist";
+// 面板按钮发出请求（notify state 写当前时间戳），由 root 守护按需重启 backboardd。
+static const char *const kINSRestartBackboarddNotify = "com.be-huge.insulation-extras.restart-backboardd";
 
 static const char *const kINSLPMFiles[] = {
     "/private/var/root/Library/Preferences/com.apple.powerexperienced.test.devicecontext.plist",
@@ -277,6 +280,13 @@ static void INSCleanupLegacy(void) {
     }
 }
 
+static void INSRestartBackboardd(void) {
+    INSDiag(@"[thermal] 应用请求重启 backboardd（会触发一次注销）");
+    int status = system("launchctl kickstart -k system/com.apple.backboardd >/dev/null 2>&1 "
+                        "|| killall -9 backboardd >/dev/null 2>&1");
+    INSDiag(@"[thermal] backboardd 重启命令返回 %d", status);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
@@ -290,14 +300,26 @@ int main(int argc, char **argv) {
                 INSLPMRestore();
                 return 0;
             }
+            if (strcmp(argv[1], "restart-backboardd") == 0) {
+                INSRestartBackboardd();
+                return 0;
+            }
             if (strcmp(argv[1], "once") == 0) {
                 INSApplyThermal();
                 return 0;
             }
         }
         INSDiag(@"== thermal 守护启动 uid=%d 模式=%@", (int)getuid(), INSThermalMode() ?: @"off");
+        uint64_t lastRestartRequest = 0;
         for (;;) {
             @autoreleasepool { INSApplyThermal(); }
+            uint64_t request = (uint64_t)INSNotifyState(kINSRestartBackboarddNotify);
+            uint64_t now = (uint64_t)[NSDate date].timeIntervalSince1970;
+            // 只接受近 120 秒内的新请求，避免守护重启后误读旧 state 又注销一次。
+            if (request > 0 && request > lastRestartRequest && now >= request && now - request <= 120) {
+                lastRestartRequest = request;
+                INSRestartBackboardd();
+            }
             sleep(2);
         }
     }
