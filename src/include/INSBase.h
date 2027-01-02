@@ -25,7 +25,6 @@
 // ---------------------------------------------------------------- 偏好键
 // 与 CPUthermal 三件套同名的键（用户可见语义一致），域为本插件自有。
 #define kINSKeyFaceDown        "lockWhenFaceDown"
-#define kINSKeyBatteryWarn     "suppressBatteryServiceWarnings"
 
 static const char *kINSNotifSettings   = "com.be-huge.insulation-extras/settingsChanged";
 static const char *kINSPrefFileName    = "com.be-huge.insulation-extras.plist";
@@ -322,9 +321,8 @@ static inline void INSLogProcessFacts(const char *module) {
                                : @"不可见");
         }
         NSDictionary *prefs = INSReadPrefs();
-        INSDiag(@"   开关快照: faceDown=%d batteryWarn=%d (%lu 键)",
+        INSDiag(@"   开关快照: faceDown=%d (%lu 键)",
                 INSPrefBool(prefs, S(kINSKeyFaceDown), NO),
-                INSPrefBool(prefs, S(kINSKeyBatteryWarn), NO),
                 (unsigned long)prefs.count);
     }
 }

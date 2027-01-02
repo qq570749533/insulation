@@ -59,10 +59,6 @@ ITEMS = [
     group("设备朝下锁屏", "屏幕亮着、手机屏幕朝下扣在桌面上时自动锁屏；拿起手机不会误触。", "facedown"),
     switch("设备朝下自动锁屏", MINE, "lockWhenFaceDown", False, ident="lockWhenFaceDown"),
 
-    group("电池状态显示", "只隐藏「电池需要维修」类提示，电量与充电显示不受影响。", "battery"),
-    switch("隐藏电池维修提示", MINE, "suppressBatteryServiceWarnings", False,
-           ident="suppressBatteryServiceWarnings"),
-
     group("温控状态", "CPU 模式选「防止温控降频」后，守护每 2 秒把 CLPC 预算保持在不限频，系统改回会立即补写；代价是更发热、更耗电，长期高温加速电池老化。机身临界高温或电池温度过高时自动让路恢复系统温控，降温后自动恢复。芯片硬件热保护无法也不应绕过，持续满载仍可能被硬件限频。", "thermal"),
     button("查看温控状态", "insThermalStatus:", "thermalStatus"),
 

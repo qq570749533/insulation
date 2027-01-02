@@ -77,7 +77,7 @@ for arch in $ARCHS; do
     }
 
     echo "== $arch"
-    # --- 主扩展 dylib：温控、亮度和设置面板桥。电池单独注入。
+    # --- 主扩展 dylib：温控、亮度和设置面板桥。
     cc tweak/INSFaceDown.m       -fobjc-arc
     cc tweak/INSDimGuard.m       -fobjc-arc
     cc tweak/INSExtrasMain.m     -fobjc-arc
@@ -91,14 +91,6 @@ for arch in $ARCHS; do
         $FWROOT -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
         -framework IOKit -lobjc -lc++ \
         -install_name /Library/MobileSubstrate/DynamicLibraries/InsulationExtras.dylib
-
-    # --- 电池维修提示独立 dylib：只在 Preferences / SpringBoard 载入。
-    cc_to tweak/INSBatteryService.m "$obj/INSBatteryService.battery.o" -fobjc-arc
-    echo "  link[$arch] InsulationBattery.dylib"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" -isysroot "$SDK" -miphoneos-version-min=$MIN_IOS \
-        -dynamiclib $LDFLAG -o "$OUT/bin-$arch/InsulationBattery.dylib" "$obj/INSBatteryService.battery.o" \
-        $FWROOT -framework Foundation -framework UIKit -framework Preferences -lobjc \
-        -install_name /Library/MobileSubstrate/DynamicLibraries/InsulationBattery.dylib
 
     # --- 温控模式守护：独立 root 守护写 AppleCLPC（注入 thermalmonitord 的定时器
     #     在本机不触发，实测压低后无人补回，所以改由这个常驻进程执行）。
@@ -174,7 +166,6 @@ fat_sign() {
 }
 mkdir -p "$OUT/bin/roothide"
 fat_sign "$OUT/bin/InsulationExtras.dylib" "$OUT/bin-arm64e/InsulationExtras.dylib"
-fat_sign "$OUT/bin/InsulationBattery.dylib" "$OUT/bin-arm64e/InsulationBattery.dylib"
 fat_sign "$OUT/bin/insulation-power" "$OUT/bin-arm64e/insulation-power" "$SRC/daemon/insulation-power.entitlements"
 for scheme in roothide; do
     fat_sign "$OUT/bin/$scheme/0hello120hz.dylib" "$OUT/bin-arm64e-$scheme/0hello120hz.dylib"
@@ -236,10 +227,6 @@ package_scheme() {
         "$root/Library/MobileSubstrate/DynamicLibraries/InsulationExtras.dylib"
     install -m 0644 "$SRC/data/DefaultInjection.plist" \
         "$root/Library/MobileSubstrate/DynamicLibraries/InsulationExtras.plist"
-    install -m 0755 "$OUT/bin/InsulationBattery.dylib" \
-        "$root/Library/MobileSubstrate/DynamicLibraries/InsulationBattery.dylib"
-    install -m 0644 "$SRC/data/DefaultInsulationBattery.plist" \
-        "$root/Library/MobileSubstrate/DynamicLibraries/InsulationBattery.plist"
     # 高压快充：已确认 HVC 档位键（D?PI）与 CHHV/CHBI 在本机固件里是 NotWritable，
     # 用户态无法强制高压档，功能移除，充电功率交回系统自动协商。
 
@@ -251,8 +238,6 @@ package_scheme() {
     python3 "$ROOT/scripts/patch_root_plist.py" "$bundle/Root.plist"
     install -m 0644 "$SRC/data/DefaultInjection.plist" \
         "$root/usr/share/insulation-extras/DefaultInjection.plist"
-    install -m 0644 "$SRC/data/DefaultInsulationBattery.plist" \
-        "$root/usr/share/insulation-extras/DefaultInsulationBattery.plist"
 
     # Hello 120Hz：独立 dylib + 设置 bundle。dylib 名必须与过滤表同基名
     # 0hello120hz（ElleKit/Substrate 按同名配对注入，1.2.0-1.2.4 误名
@@ -322,7 +307,7 @@ package_scheme() {
     cat > "$debian/control" <<EOF
 Package: com.huayuarc.insulation
 Name: 解除温控
-Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Hello 120Hz 帧率覆盖。
+Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Hello 120Hz 帧率覆盖。
 Maintainer: doimty
 Author: be-huge & doimty
 Section: Tweaks

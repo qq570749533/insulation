@@ -108,13 +108,12 @@ configure)
     # 旧版扩展注入镜像已废弃，清掉残留。
     rm -f "$prefsdir/com.be-huge.insulation-extras.injection.plist" 2>/dev/null || true
 
-    # 电池模块的自恢复标记放在设置自己的缓存目录里：升级后清掉，
-    # 免得旧版本留下的 skip 一直压住「隐藏电池提示」。
+    # 隐藏电池维修提示已移入系统增强：清旧版残留过滤表与自恢复标记。
     for guard in /var/mobile/Containers/Data/Application/*/Library/Caches/com.be-huge.insulation-battery.guard; do
         if [ -f "$guard" ]; then rm -f "$guard" 2>/dev/null || true; fi
     done
 
-    # 三张真实过滤表：主插件、电池维修提示与 Hello 120Hz（实体文件，见下）。
+    # 两张真实过滤表：主插件与 Hello 120Hz（实体文件，见下）。
     # roothide 下 DynamicLibraries 是软链到 /usr/lib/TweakInject 的真目录。
     if [ -d "$jb/usr/lib/TweakInject" ]; then
         dl="$jb/usr/lib/TweakInject"
@@ -122,7 +121,7 @@ configure)
         dl="$jb/Library/MobileSubstrate/DynamicLibraries"
     fi
     main_filter="$dl/InsulationExtras.plist"
-    battery_filter="$dl/InsulationBattery.plist"
+    rm -f "$dl/InsulationBattery.plist" "$dl/InsulationBattery.dylib" 2>/dev/null || true
 
     # 1.2.0-1.2.4 合并 bug：dylib 误名 Hello120Hz.dylib，与过滤表
     # 0hello120hz.plist 基名不配对，从未被注入。1.2.5 改回
@@ -133,18 +132,15 @@ configure)
     rm -f "$jb/Library/MobileSubstrate/DynamicLibraries/Hello120Hz.dylib" 2>/dev/null || true
     rm -f "$jb/usr/lib/TweakInject/Hello120Hz.dylib" 2>/dev/null || true
 
-    # 两张表都不参与全局注入：每次升级恢复包内安全范围，
+    # 主过滤表不参与全局注入：每次升级恢复包内安全范围，
     # 否则旧版残留的 com.apple.UIKit 清单会让它们重新进入第三方 App。
     if [ -f "$jb/usr/share/insulation-extras/DefaultInjection.plist" ]; then
         cp -f "$jb/usr/share/insulation-extras/DefaultInjection.plist" "$main_filter" 2>/dev/null || true
     fi
-    if [ -f "$jb/usr/share/insulation-extras/DefaultInsulationBattery.plist" ]; then
-        cp -f "$jb/usr/share/insulation-extras/DefaultInsulationBattery.plist" "$battery_filter" 2>/dev/null || true
-    fi
     # 过滤表是 root:wheel 0644 的真文件：mobile 可写的过滤表等于「任何 App 都能决定
     # 往哪些进程注入代码」，所以绝不能 chown 给 mobile。
-    chown root:wheel "$main_filter" "$battery_filter" 2>/dev/null || true
-    chmod 0644 "$main_filter" "$battery_filter" 2>/dev/null || true
+    chown root:wheel "$main_filter" 2>/dev/null || true
+    chmod 0644 "$main_filter" 2>/dev/null || true
 
     # Hello 120Hz 过滤表：1.2.6 起是实体文件 0hello120hz.plist，不再软链
     # 到偏好目录（用户要求去掉快捷链接标记）。偏好目录里的
