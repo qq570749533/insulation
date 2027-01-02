@@ -18,8 +18,11 @@ MARK = "insulation-extras"
 
 
 def group(label, footer, ident):
-    item = {"cell": "PSGroupCell", "label": label,
+    item = {"cell": "PSGroupCell",
             "identifier": f"{MARK}.group.{ident}"}
+    # label 为空时不写 label，组头就不显示灰色标题字，只留分组间隔。
+    if label:
+        item["label"] = label
     # footer 为空时不写 footerText，组标题下就不留任何说明文字。
     if footer:
         item["footerText"] = footer
@@ -63,9 +66,9 @@ ITEMS = [
     # 与 detail 类注册状态，截图即可定位空白原因。
     button("子页面诊断", "insPanelDiagnostic:", "diagnostic"),
 
-    # 组标题大小写与下面一行一致写 Hello 120Hz；系统表头会强制
-    # 大写成 HELLO 120HZ，INSPanelBridge 在表头显示时改回原样。
-    group("Hello 120Hz", "帧率覆盖在 SpringBoard 生效；全局注入与排除列表需要注销 SpringBoard 后才完全生效。", "h120"),
+    # 不要灰色组标题（系统表头还会强制大写成 HELLO 120HZ），
+    # 只留下面黑色一行 Hello 120Hz 和组脚注说明。
+    group("", "帧率覆盖在 SpringBoard 生效；全局注入与排除列表需要注销 SpringBoard 后才完全生效。", "h120"),
     link("Hello 120Hz", "hello120hzPreRootListController", "hello120hz", "h120"),
 ]
 
