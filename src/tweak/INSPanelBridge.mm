@@ -188,6 +188,34 @@ static void INSReplacementViewWillAppear(id self, SEL _cmd, BOOL animated) {
     if (insOriginalViewWillAppear) insOriginalViewWillAppear(self, _cmd, animated);
 }
 
+#pragma mark - 组标题大小写（Hello 120Hz 不要全大写）
+
+// PSGroupCell 组标题 label 本就是「Hello 120Hz」，但系统表头显示时
+// 强制大写成「HELLO 120HZ」，与下面一行的黑色「Hello 120Hz」不一致。
+// 表头建好/将显示时把这一处文字改回原大小写，其余组标题不动。
+static void INSFixGroupHeaderCase(UIView *view) {
+    if (!view) return;
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        if ([label.text isEqualToString:@"HELLO 120HZ"]) label.text = @"Hello 120Hz";
+    }
+    for (UIView *subview in view.subviews) INSFixGroupHeaderCase(subview);
+}
+
+static id (*insOriginalHeaderView)(id, SEL, id, NSInteger) = NULL;
+static void (*insOriginalWillDisplayHeader)(id, SEL, id, id, NSInteger) = NULL;
+
+static id INSReplacementHeaderView(id self, SEL _cmd, id tableView, NSInteger section) {
+    id header = insOriginalHeaderView ? insOriginalHeaderView(self, _cmd, tableView, section) : nil;
+    INSFixGroupHeaderCase(header);
+    return header;
+}
+
+static void INSReplacementWillDisplayHeader(id self, SEL _cmd, id tableView, id view, NSInteger section) {
+    if (insOriginalWillDisplayHeader) insOriginalWillDisplayHeader(self, _cmd, tableView, view, section);
+    INSFixGroupHeaderCase(view);
+}
+
 static void INSReplacementButtonAction(id self, SEL _cmd, id specifier) {
     NSString *action = INSSpecifierProperty(specifier, @"action");
     if ([action isEqualToString:@"insPanelDiagnostic:"]) return INSActionPanelDiagnostic(self, _cmd, specifier);
@@ -405,6 +433,26 @@ static void INSInstallOnClass(Class hostClass) {
         insOriginalViewWillAppear = (void (*)(id, SEL, BOOL))method_getImplementation(appearMethod);
         class_replaceMethod(hostClass, appearSelector, (IMP)INSReplacementViewWillAppear,
                             method_getTypeEncoding(appearMethod));
+    }
+    // 组标题大小写：表头建好与将显示两处都改回（复用表头文字可能
+    // 在 viewForHeader 之后才被系统写成大写，willDisplay 再兜一次）。
+    SEL headerSelector = sel_registerName("tableView:viewForHeaderInSection:");
+    Method headerMethod = class_getInstanceMethod(hostClass, headerSelector);
+    if (headerMethod && !insOriginalHeaderView) {
+        insOriginalHeaderView = (id (*)(id, SEL, id, NSInteger))method_getImplementation(headerMethod);
+        class_replaceMethod(hostClass, headerSelector, (IMP)INSReplacementHeaderView,
+                            method_getTypeEncoding(headerMethod));
+    }
+    SEL willDisplaySelector = sel_registerName("tableView:willDisplayHeaderView:forSection:");
+    Method willDisplayMethod = class_getInstanceMethod(hostClass, willDisplaySelector);
+    if (willDisplayMethod) {
+        if (!insOriginalWillDisplayHeader)
+            insOriginalWillDisplayHeader = (void (*)(id, SEL, id, id, NSInteger))method_getImplementation(willDisplayMethod);
+        class_replaceMethod(hostClass, willDisplaySelector, (IMP)INSReplacementWillDisplayHeader,
+                            method_getTypeEncoding(willDisplayMethod));
+    } else {
+        // 原类没实现 willDisplay 时直接加一份，只做大小写修正。
+        class_addMethod(hostClass, willDisplaySelector, (IMP)INSReplacementWillDisplayHeader, "v@:@@q");
     }
     // 点按兜底：Hello 行由我们同步加载 bundle 后手动 push，
     // 不再依赖 specifier 建行时 detail 类是否已注册。

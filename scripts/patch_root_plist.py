@@ -58,15 +58,15 @@ def button(label, action, ident):
 ITEMS = [
     group("温控状态", "CPU 模式选「防止温控降频」后，守护每 2 秒把 CLPC 预算保持在不限频，系统改回会立即补写；代价是更发热、更耗电，长期高温加速电池老化。机身临界高温或电池温度过高时自动让路恢复系统温控，降温后自动恢复。芯片硬件热保护无法也不应绕过，持续满载仍可能被硬件限频。", "thermal"),
     button("查看温控状态", "insThermalStatus:", "thermalStatus"),
+    # 子页面诊断紧跟「查看温控状态」同组（不再有底部「关于」组）。
+    # 由 INSPanelBridge 实现：弹窗显示 Extras 注入、bundle 预载结果
+    # 与 detail 类注册状态，截图即可定位空白原因。
+    button("子页面诊断", "insPanelDiagnostic:", "diagnostic"),
 
+    # 组标题大小写与下面一行一致写 Hello 120Hz；系统表头会强制
+    # 大写成 HELLO 120HZ，INSPanelBridge 在表头显示时改回原样。
     group("Hello 120Hz", "帧率覆盖在 SpringBoard 生效；全局注入与排除列表需要注销 SpringBoard 后才完全生效。", "h120"),
     link("Hello 120Hz", "hello120hzPreRootListController", "hello120hz", "h120"),
-
-    # 底部「关于」组：不带说明文字，只留诊断按钮。
-    # 子页面诊断由 INSPanelBridge 实现：弹窗显示 Extras 注入、两
-    # bundle 预载结果与 detail 类注册状态，截图即可定位空白原因。
-    group("关于", "", "about"),
-    button("子页面诊断", "insPanelDiagnostic:", "diagnostic"),
 ]
 
 
