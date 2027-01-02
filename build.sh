@@ -47,7 +47,7 @@ fi
 echo "SDK   : $SDK"
 echo "版本  : $VERSION"
 
-CFLAGS="-isysroot $SDK -miphoneos-version-min=$MIN_IOS -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -Wno-incompatible-pointer-types -fvisibility=hidden -I$SRC/include -I$SRC/tweak"
+CFLAGS="-isysroot $SDK -miphoneos-version-min=$MIN_IOS -Os -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -Wno-incompatible-pointer-types -fvisibility=hidden -I$SRC/include -I$SRC/tweak"
 FWROOT="-F$SDK/System/Library/Frameworks -F$SDK/System/Library/PrivateFrameworks"
 
 rm -rf "$OUT"
@@ -134,7 +134,7 @@ for arch in $ARCHS; do
         hdef="-DTHEOS_PACKAGE_SCHEME_ROOTHIDE=1"
         hlibs="-L$THEOS_LIB/$scheme -lsubstrate -lroothide"
         hfw="$FWROOT -F$THEOS_LIB/$scheme"
-        hflags="-target $arch-apple-ios$MIN_IOS -isysroot $SDK -miphoneos-version-min=$MIN_IOS -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -Wno-incompatible-pointer-types -fvisibility=hidden -I$SRC/include -I$THEOS_INC -I$SRC/hello120hz/Core -I$SRC/hello120hz/Shared -I$SRC/hello120hz/Preferences $hfw $hdef"
+        hflags="-target $arch-apple-ios$MIN_IOS -isysroot $SDK -miphoneos-version-min=$MIN_IOS -Os -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -Wno-incompatible-pointer-types -fvisibility=hidden -I$SRC/include -I$THEOS_INC -I$SRC/hello120hz/Core -I$SRC/hello120hz/Shared -I$SRC/hello120hz/Preferences $hfw $hdef"
         hrpath="-Wl,-rpath,/var/jb/Library/Frameworks -Wl,-rpath,/var/jb/usr/lib -Wl,-rpath,@loader_path/.jbroot/Library/Frameworks -Wl,-rpath,@loader_path/.jbroot/usr/lib"
         echo "  cc[$arch/$scheme] hello120hz"
         $CC $hflags -fobjc-arc -std=c++17 -c "$SRC/hello120hz/Core/H120Hooks.mm" -o "$hobj/H120Hooks.o"
@@ -173,6 +173,9 @@ fat_sign() {
     tmp="$OUT/.fat-$(basename "$out")"
     rm -rf "$tmp"; mkdir -p "$tmp"
     lipo -create "$a64" "$a64e" -output "$out"
+    # 体积优化：签名之前 strip 本地/调试符号（动态符号与 ObjC 元数据保留，
+    # 不影响注入与类查找）；只处理我们自己编译的二进制，原包二进制不动。
+    if [ "$(uname)" = Darwin ]; then strip -x -S "$out"; fi
     if [ "$(uname)" = Darwin ]; then
         if [ -n "$ent" ]; then codesign -f -s - --entitlements "$ent" "$out"; else codesign -f -s - "$out"; fi
     elif [ -n "$ent" ]; then
@@ -219,6 +222,7 @@ package_scheme() {
     cc_bin="$root/Library/ControlCenter/Bundles/InsulationCC.bundle/InsulationCC"
     python3 "$ROOT/scripts/patch_cc_module.py" "$cc_bin"
     if [ "$(uname)" = Darwin ]; then
+        strip -x -S "$cc_bin"
         codesign -f -s - "$cc_bin"
     fi
 
@@ -315,6 +319,8 @@ package_scheme() {
         chmod 0755 "$debian/$script"
     done
 
+    # 与作者版一致：包内不带 _CodeSignature/CodeResources（CC bundle 原包自带）。
+    find "$root" -type d -name _CodeSignature -prune -exec rm -rf {} +
     installed_size=$(du -sk "$stage" 2>/dev/null | cut -f1)
     [ -n "$installed_size" ] || installed_size=$(du -sk "$stage" | cut -f1)
 
