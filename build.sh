@@ -3,8 +3,8 @@
 # 用法： sh build.sh            （默认版本 1.3.3）
 #        sh build.sh 0.1.40.1   （自定义版本）
 #
-# 产物与原包一致：扩展项并进原面板（改 Root.plist），dylib / 守护都是
-# arm64 + arm64e 通用二进制，原包所有文件原样保留。Hello 120Hz 源码并入
+# 产物：扩展项并进原面板（改 Root.plist），只出 roothide arm64e 单切片
+# （精简体积，不再带 arm64 切片）。Hello 120Hz 源码并入
 # src/hello120hz/，独立编译 0hello120hz.dylib + hello120hz.bundle 一并打包。
 set -e
 umask 022
@@ -38,7 +38,7 @@ SDK_ABS=${INS_SDK:-${SDKROOT:-$(ls -d "$HOME"/Documents/wiki.qaq.apelin/SDKs/iph
 [ -d "$SDK_ABS" ] || SDK_ABS="$THEOS_DIR/sdks/iPhoneOS16.5.sdk"
 SDK=$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$SDK_ABS" 2>/dev/null)
 MIN_IOS=15.0
-ARCHS="arm64 arm64e"
+ARCHS="arm64e"
 
 if [ ! -d "$SDK" ]; then
     echo "找不到 SDK，请设置 INS_SDK" >&2
@@ -112,20 +112,6 @@ for arch in $ARCHS; do
     # --- 屏幕亮度守卫：已改为扩展 dylib 内的守护线程（见 src/tweak/INSDimGuard.m），
     #     roothide 用户域 LaunchDaemon 里 IOKit/文件写都被拦，守护跑不起来，这里不再构建。
 
-    # --- Battman hardware temperature and primary screen information pane
-    echo "  cc[$arch] battman/INSBattmanInfoController.m"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
-        -c "$SRC/battmanprefs/INSBattmanInfoController.m" -o "$obj/INSBattmanInfoController.o"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
-        -c "$SRC/battmanprefs/original/INSBattmanCompat.m" -o "$obj/INSBattmanCompat.o"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
-        -c "$SRC/battmanprefs/original/INSBattmanCardProgressView.m" -o "$obj/INSBattmanCardProgressView.o"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" $CFLAGS -fobjc-arc \
-        -c "$SRC/battmanprefs/original/INSBattmanVirtBriCardCell.m" -o "$obj/INSBattmanVirtBriCardCell.o"
-    echo "  link[$arch] BattmanInfo.bundle"
-    $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" -isysroot "$SDK" -miphoneos-version-min=$MIN_IOS -bundle $LDFLAG \
-        -o "$OUT/bin-$arch/BattmanInfo" "$obj/INSBattmanInfoController.o" "$obj/INSBattmanCompat.o" "$obj/INSBattmanCardProgressView.o" "$obj/INSBattmanVirtBriCardCell.o" \
-        $FWROOT -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework IOKit -framework Preferences -lobjc
     # --- Hello 120Hz：独立 dylib + 设置 bundle。只出 roothide（隐根）方案，
     #     偏好路径走 libroothide 的 jbroot，偏好域/通知名沿用原版 cn.zqbb.fix120hz。
     for scheme in roothide; do
@@ -167,12 +153,12 @@ for arch in $ARCHS; do
 # ------------------------------------------------------------ 合通用二进制 + 签名
 # arm64e 切片由 clang 23 直接产新 ABI，不再经 allemande 转换（allemande
 # 转换不了 stack block isa 的 pacda 代码生成，见上方 CLANG_ARM64E 注释）。
-echo "== lipo + 签名"
+echo "== arm64e 单切片 + 签名"
 fat_sign() {
-    out=$1; a64=$2; a64e=$3; ent=${4:-}
+    out=$1; a64e=$2; ent=${3:-}
     tmp="$OUT/.fat-$(basename "$out")"
     rm -rf "$tmp"; mkdir -p "$tmp"
-    lipo -create "$a64" "$a64e" -output "$out"
+    cp "$a64e" "$out"
     # 体积优化：签名之前 strip 本地/调试符号（动态符号与 ObjC 元数据保留，
     # 不影响注入与类查找）；只处理我们自己编译的二进制，原包二进制不动。
     if [ "$(uname)" = Darwin ]; then strip -x -S "$out"; fi
@@ -184,16 +170,15 @@ fat_sign() {
         ldid -S "$out"
     fi
     rm -rf "$tmp"
-    echo "  fat $(basename "$out")"
+    echo "  thin $(basename "$out")"
 }
 mkdir -p "$OUT/bin/roothide"
-fat_sign "$OUT/bin/InsulationExtras.dylib" "$OUT/bin-arm64/InsulationExtras.dylib" "$OUT/bin-arm64e/InsulationExtras.dylib"
-fat_sign "$OUT/bin/InsulationBattery.dylib" "$OUT/bin-arm64/InsulationBattery.dylib" "$OUT/bin-arm64e/InsulationBattery.dylib"
-fat_sign "$OUT/bin/insulation-power" "$OUT/bin-arm64/insulation-power" "$OUT/bin-arm64e/insulation-power" "$SRC/daemon/insulation-power.entitlements"
-fat_sign "$OUT/bin/BattmanInfo" "$OUT/bin-arm64/BattmanInfo" "$OUT/bin-arm64e/BattmanInfo"
+fat_sign "$OUT/bin/InsulationExtras.dylib" "$OUT/bin-arm64e/InsulationExtras.dylib"
+fat_sign "$OUT/bin/InsulationBattery.dylib" "$OUT/bin-arm64e/InsulationBattery.dylib"
+fat_sign "$OUT/bin/insulation-power" "$OUT/bin-arm64e/insulation-power" "$SRC/daemon/insulation-power.entitlements"
 for scheme in roothide; do
-    fat_sign "$OUT/bin/$scheme/0hello120hz.dylib" "$OUT/bin-arm64-$scheme/0hello120hz.dylib" "$OUT/bin-arm64e-$scheme/0hello120hz.dylib"
-    fat_sign "$OUT/bin/$scheme/hello120hz" "$OUT/bin-arm64-$scheme/hello120hz" "$OUT/bin-arm64e-$scheme/hello120hz"
+    fat_sign "$OUT/bin/$scheme/0hello120hz.dylib" "$OUT/bin-arm64e-$scheme/0hello120hz.dylib"
+    fat_sign "$OUT/bin/$scheme/hello120hz" "$OUT/bin-arm64e-$scheme/hello120hz"
 done
 chmod 0755 "$OUT/bin/insulation-power"
 
@@ -214,6 +199,20 @@ package_scheme() {
     mkdir -p "$root"
     cp -a "$base$prefix/." "$root/"
 
+    # 精简体积：原包二进制只留 arm64e 切片（本包架构即 iphoneos-arm64e），
+    # 切片后重签；CC 模块随后还要 patch+strip+重签，这里先切。
+    if [ "$(uname)" = Darwin ]; then
+        for orig_bin in \
+            "$root/Library/MobileSubstrate/DynamicLibraries/insulation.dylib" \
+            "$root/Library/PreferenceBundles/InsulationPrefs.bundle/InsulationPrefs" \
+            "$root/Library/ControlCenter/Bundles/InsulationCC.bundle/InsulationCC" \
+            "$root/usr/bin/insulationctl"; do
+            [ -f "$orig_bin" ] || continue
+            lipo -thin arm64e "$orig_bin" -output "$orig_bin.thin" && mv "$orig_bin.thin" "$orig_bin"
+            codesign -f -s - "$orig_bin"
+        done
+    fi
+
     # 越狱插件列表里的入口名与包显示名、面板标题统一为「解除温控」。
     install -m 0644 "$SRC/data/InsulationPrefs.plist" \
         "$root/Library/PreferenceLoader/Preferences/InsulationPrefs.plist"
@@ -229,7 +228,6 @@ package_scheme() {
     bundle="$root/Library/PreferenceBundles/InsulationPrefs.bundle"
     mkdir -p "$root/Library/MobileSubstrate/DynamicLibraries" "$root/usr/bin" \
              "$root/usr/share/insulation-extras" "$root/Library/LaunchDaemons" \
-             "$root/Library/PreferenceBundles/BattmanInfo.bundle" \
              "$root/Library/PreferenceBundles/hello120hz.bundle/Base.lproj" \
              "$root/Library/PreferenceBundles/hello120hz.bundle/zh_CN.lproj"
 
@@ -278,9 +276,6 @@ package_scheme() {
     install -m 0644 "$SRC/hello120hz/Preferences/Resources/DefaultInjection.plist" \
         "$root/usr/share/insulation-extras/DefaultHello120Hz.plist"
 
-    install -m 0755 "$OUT/bin/BattmanInfo" "$root/Library/PreferenceBundles/BattmanInfo.bundle/BattmanInfo"
-    install -m 0644 "$SRC/battmanprefs/Info.plist" "$root/Library/PreferenceBundles/BattmanInfo.bundle/Info.plist"
-    install -m 0644 "$SRC/battmanprefs/Resources/Root.plist" "$root/Library/PreferenceBundles/BattmanInfo.bundle/Root.plist"
 
     install -m 0755 "$OUT/bin/insulation-power" "$root/usr/bin/insulation-power"
     install -m 0644 "$ROOT/layout/Library/LaunchDaemons/com.be-huge.insulation-extras.power.plist" \
@@ -327,7 +322,7 @@ package_scheme() {
     cat > "$debian/control" <<EOF
 Package: com.huayuarc.insulation
 Name: 解除温控
-Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Battman 硬件信息页和 Hello 120Hz 帧率覆盖。
+Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、隐藏电池维修提示、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Hello 120Hz 帧率覆盖。
 Maintainer: doimty
 Author: be-huge & doimty
 Section: Tweaks

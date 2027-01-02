@@ -69,15 +69,11 @@ ITEMS = [
     group("Hello 120Hz", "帧率覆盖在 SpringBoard 生效；全局注入与排除列表需要注销 SpringBoard 后才完全生效。", "h120"),
     link("Hello 120Hz", "hello120hzPreRootListController", "hello120hz", "h120"),
 
-    group("Battman 信息", "硬件温度、温控状态与主屏幕亮度限制。", "battman"),
-    link("Battman Info", "INSBattmanInfoController", "BattmanInfo", "battman"),
-
-    # 底部「关于」组：不带说明文字，只留诊断与跳转源码两个按钮。
+    # 底部「关于」组：不带说明文字，只留诊断按钮。
     # 子页面诊断由 INSPanelBridge 实现：弹窗显示 Extras 注入、两
     # bundle 预载结果与 detail 类注册状态，截图即可定位空白原因。
     group("关于", "", "about"),
     button("子页面诊断", "insPanelDiagnostic:", "diagnostic"),
-    button("开源代码", "insOpenSource:", "source"),
 ]
 
 

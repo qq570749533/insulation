@@ -245,7 +245,7 @@ __attribute__((constructor)) static void H120Initialize(void) {
             H120InstallRecordingHooks();
         } else if (isPreferences) {
             // Preferences 里不装客户端帧率 hook：1.2.5 dylib 与过滤表配对后
-            // 第一次真注入 Preferences，Battman / Hello 120Hz 两个子页面
+            // 第一次真注入 Preferences，Hello 120Hz 子页面
             // 同时空白（详情控制器 viewDidLoad 未执行，标题只剩 specifier
             // 标签、无右上角按钮）。设置进程里真正需要的只是读偏好并把
             // 开关状态发布到 notify state（下面 H120ReloadPreferences 对

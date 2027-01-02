@@ -4,7 +4,7 @@
 // 追加进那份 Root.plist（scripts/patch_root_plist.py）。这里补 plist 做不到的部分：
 //   1) 原面板重写了 readPreferenceValue:/setPreferenceValue:specifier:（自己读写它那份
 //      偏好文件），所以这两条我们要按 specifier 的 defaults 域接管，否则扩展项读写无效；
-//   2) Battman / Hello 120Hz 信息页是 PSLinkCell，指向各自的 bundle，必须在点开之前把 bundle 载入。
+//   2) Hello 120Hz 信息页是 PSLinkCell，指向其 bundle，必须在点开之前把 bundle 载入。
 #import "INSBase.h"
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -13,9 +13,9 @@
 
 static NSString *const kINSPanelDomain = @"com.be-huge.insulation-extras";
 
-#pragma mark - Battman 信息页
+#pragma mark - Hello 120Hz 信息页
 
-// 面板里那一行是 PSLinkCell，detail 写的是 `INSBattmanInfoController`。
+// 面板里那一行是 PSLinkCell，detail 写的是 `hello120hzPreRootListController`。
 // Preferences 建行时会 NSClassFromString，类不在就点不动，所以进程一起来就先把
 // bundle 载入（它就在我们的包里，路径只依赖 jbroot）。
 // 预载必须可重试：旧版用 dispatch_once，进程启动早期那一次若失败
@@ -83,20 +83,12 @@ static void INSPreloadBundle(NSString *logicalPath, NSString *className, NSStrin
     (void)INSLoadPanelBundle(logicalPath, className, tag);
 }
 
-static void INSPreloadBattmanBundle(void) {
-    INSPreloadBundle(@"/Library/PreferenceBundles/BattmanInfo.bundle",
-                     @"INSBattmanInfoController", @"battman");
-}
-
-// Hello 120Hz 入口同理：PSLinkCell 的 detail 是 hello120hzPreRootListController，
-// 类在 hello120hz.bundle 里，不预载就点不动。
 static void INSPreloadHello120HzBundle(void) {
     INSPreloadBundle(@"/Library/PreferenceBundles/hello120hz.bundle",
                      @"hello120hzPreRootListController", @"hello120hz");
 }
 
 static void INSPreloadPanelBundles(void) {
-    INSPreloadBattmanBundle();
     INSPreloadHello120HzBundle();
 }
 
@@ -184,12 +176,6 @@ static void INSReplacementWrite(id self, SEL _cmd, id value, id specifier) {
 static void INSActionPanelDiagnostic(id self, SEL _cmd, id specifier);
 static void INSActionThermalStatus(id self, SEL _cmd, id specifier);
 
-static void INSActionOpenSource(id self, SEL _cmd, id specifier) {
-    (void)_cmd; (void)specifier; (void)self;
-    NSURL *url = [NSURL URLWithString:S("https://github.com/be-huge/insulation")];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
-
 // 按钮点击统一走 -performButtonActionForSpecifier:，我们在这一层分派，
 // 不依赖 specifier.target 是否为面板自身。
 static void (*insOriginalButtonAction)(id, SEL, id) = NULL;
@@ -204,7 +190,6 @@ static void INSReplacementViewWillAppear(id self, SEL _cmd, BOOL animated) {
 
 static void INSReplacementButtonAction(id self, SEL _cmd, id specifier) {
     NSString *action = INSSpecifierProperty(specifier, @"action");
-    if ([action isEqualToString:@"insOpenSource:"]) return INSActionOpenSource(self, _cmd, specifier);
     if ([action isEqualToString:@"insPanelDiagnostic:"]) return INSActionPanelDiagnostic(self, _cmd, specifier);
     if ([action isEqualToString:@"insThermalStatus:"]) return INSActionThermalStatus(self, _cmd, specifier);
     if (insOriginalButtonAction) insOriginalButtonAction(self, _cmd, specifier);
@@ -213,7 +198,7 @@ static void INSReplacementButtonAction(id self, SEL _cmd, id specifier) {
 #pragma mark - 子页面点按兜底与诊断
 
 // 结构性兜底：不再指望 specifier 建行时 detail 类已注册。
-// 点 Hello/Battman 行时同步 load bundle、确认类存在后手动 push；
+// 点 Hello 行时同步 load bundle、确认类存在后手动 push；
 // 类仍不存在就弹诊断提示，而不是推一个空白页。
 // （specifier 本身也已带 bundle/isController 键，Extras 未注入时
 // 系统/PreferenceLoader 仍可自行加载 bundle。）
@@ -255,11 +240,9 @@ static NSString *INSPanelDiagnosticText(void) {
     return [NSString stringWithFormat:
         @"InsulationExtras 已注入 Preferences（本弹窗即证据）\n"
         @"jbroot: %@\n"
-        @"Hello 120Hz: %@\n"
-        @"Battman Info: %@",
+        @"Hello 120Hz: %@",
         INSJailbreakRoot() ?: @"(未解析)",
-        insPreloadStatus[@"hello120hz"] ?: @"(未尝试)",
-        insPreloadStatus[@"battman"] ?: @"(未尝试)"];
+        insPreloadStatus[@"hello120hz"] ?: @"(未尝试)"];
 }
 
 static void INSShowPanelAlert(id controller, NSString *title, NSString *message) {
@@ -352,13 +335,10 @@ static void INSReplacementDidSelect(id self, SEL _cmd, id tableView, id indexPat
     id specifier = INSSpecifierAtIndexPath(self, indexPath);
     NSString *identifier = INSSpecifierProperty(specifier, @"identifier");
     BOOL isHello = [identifier isEqualToString:@"insulation-extras.link.h120"];
-    BOOL isBattman = [identifier isEqualToString:@"insulation-extras.link.battman"];
-    if (isHello || isBattman) {
-        NSString *logicalPath = isHello ? @"/Library/PreferenceBundles/hello120hz.bundle"
-                                        : @"/Library/PreferenceBundles/BattmanInfo.bundle";
-        NSString *className = isHello ? @"hello120hzPreRootListController"
-                                      : @"INSBattmanInfoController";
-        NSString *tag = isHello ? @"hello120hz" : @"battman";
+    if (isHello) {
+        NSString *logicalPath = @"/Library/PreferenceBundles/hello120hz.bundle";
+        NSString *className = @"hello120hzPreRootListController";
+        NSString *tag = @"hello120hz";
         Class cls = INSLoadPanelBundle(logicalPath, className, tag);
         [tableView deselectRowAtIndexPath:indexPath animated:YES];
         if (!cls) {
@@ -393,7 +373,6 @@ static void INSInstallOnClass(Class hostClass) {
     if ([done containsObject:name]) return;
     [done addObject:name];
 
-    class_addMethod(hostClass, sel_registerName("insOpenSource:"), (IMP)INSActionOpenSource, "v@:@");
     class_addMethod(hostClass, sel_registerName("insPanelDiagnostic:"), (IMP)INSActionPanelDiagnostic, "v@:@");
     class_addMethod(hostClass, sel_registerName("insThermalStatus:"), (IMP)INSActionThermalStatus, "v@:@");
 
@@ -427,7 +406,7 @@ static void INSInstallOnClass(Class hostClass) {
         class_replaceMethod(hostClass, appearSelector, (IMP)INSReplacementViewWillAppear,
                             method_getTypeEncoding(appearMethod));
     }
-    // 点按兜底：Hello/Battman 行由我们同步加载 bundle 后手动 push，
+    // 点按兜底：Hello 行由我们同步加载 bundle 后手动 push，
     // 不再依赖 specifier 建行时 detail 类是否已注册。
     SEL selectSelector = sel_registerName("tableView:didSelectRowAtIndexPath:");
     Method selectMethod = class_getInstanceMethod(hostClass, selectSelector);
@@ -472,7 +451,6 @@ __attribute__((constructor)) static void insPanelBridgeInitialize(void) {
         // constructor 里）。推迟到主队列：Preferences 界面建行在主队列
         // 后续 turn，用户点进 Insulation 面板前类已注册，PSLinkCell 可用。
         dispatch_async(dispatch_get_main_queue(), ^{
-            INSPreloadBattmanBundle();
             INSPreloadHello120HzBundle();
             INSAttachToPanel();
         });

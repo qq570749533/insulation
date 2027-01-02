@@ -14,7 +14,7 @@ def clean(ti):
 
 def make_tar(src, arc_prefix, exclude=None):
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode='w:xz', format=tarfile.USTAR_FORMAT) as tf:
+    with tarfile.open(fileobj=buf, mode='w:xz', preset=9, format=tarfile.USTAR_FORMAT) as tf:
         for root, dirs, files in os.walk(src):
             dirs.sort()
             for name in sorted(dirs + files):
@@ -33,7 +33,7 @@ def make_tar(src, arc_prefix, exclude=None):
 
 # control tar: ./control etc from DEBIAN
 ctrl = io.BytesIO()
-with tarfile.open(fileobj=ctrl, mode='w:xz', format=tarfile.USTAR_FORMAT) as tf:
+with tarfile.open(fileobj=ctrl, mode='w:xz', preset=9, format=tarfile.USTAR_FORMAT) as tf:
     debdir = os.path.join(stage, 'DEBIAN')
     for name in sorted(os.listdir(debdir)):
         full = os.path.join(debdir, name)
