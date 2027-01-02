@@ -78,7 +78,6 @@ for arch in $ARCHS; do
 
     echo "== $arch"
     # --- 主扩展 dylib：温控、亮度和设置面板桥。
-    cc tweak/INSFaceDown.m       -fobjc-arc
     cc tweak/INSDimGuard.m       -fobjc-arc
     cc tweak/INSExtrasMain.m     -fobjc-arc
     cc tweak/INSThermalPowerMode.m -fobjc-arc
@@ -86,7 +85,7 @@ for arch in $ARCHS; do
     echo "  link[$arch] InsulationExtras.dylib"
     $CC -target "$arch-apple-ios$MIN_IOS" -arch "$arch" -isysroot "$SDK" -miphoneos-version-min=$MIN_IOS \
         -dynamiclib $LDFLAG -o "$OUT/bin-$arch/InsulationExtras.dylib" \
-        "$obj/INSFaceDown.m.o" "$obj/INSDimGuard.m.o" "$obj/INSExtrasMain.m.o" \
+        "$obj/INSDimGuard.m.o" "$obj/INSExtrasMain.m.o" \
         "$obj/INSThermalPowerMode.m.o" "$obj/INSPanelBridge.mm.o" \
         $FWROOT -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
         -framework IOKit -lobjc -lc++ \
@@ -307,7 +306,7 @@ package_scheme() {
     cat > "$debian/control" <<EOF
 Package: com.huayuarc.insulation
 Name: 解除温控
-Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含设备朝下自动锁屏、防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Hello 120Hz 帧率覆盖。
+Description: 解除温控，一切从简即可。支持命令行切换模式：ins off（原生温控）/ ins low（低功耗）/ ins max（全性能）/ ins status（查看当前模式）。包含防止温控降频（守护持续应用 CLPC 不限频预算，临界高温自动让路），以及 Hello 120Hz 帧率覆盖。
 Maintainer: doimty
 Author: be-huge & doimty
 Section: Tweaks
