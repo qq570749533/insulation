@@ -210,6 +210,10 @@ package_scheme() {
     # 控制中心模块的弹窗标题与低电量图标配色由源码脚本在构建期改写。
     cc_bin="$root/Library/ControlCenter/Bundles/InsulationCC.bundle/InsulationCC"
     python3 "$ROOT/scripts/patch_cc_module.py" "$cc_bin"
+    # 设置→控制中心模块列表/磁贴标签取 bundle 的 CFBundleDisplayName，
+    # 原包是 Insulation，与弹窗标题一样统一改成「解除温控」。
+    cc_info="$root/Library/ControlCenter/Bundles/InsulationCC.bundle/Info.plist"
+    python3 -c 'import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,"rb")); d["CFBundleDisplayName"]="解除温控"; plistlib.dump(d,open(p,"wb"),fmt=plistlib.FMT_BINARY)' "$cc_info"
     if [ "$(uname)" = Darwin ]; then
         strip -x -S "$cc_bin"
         codesign -f -s - "$cc_bin"
